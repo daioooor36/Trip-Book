@@ -69,3 +69,5 @@ GitHub Actions에서 같은 키로 서명하려면 Secrets에 `TRIPBOOK_KEYSTORE
 ## 구성
 
 Kotlin · Jetpack Compose (Material 3) · Room · minSdk 26 / targetSdk 35
+
+개발 인수인계 문서: [docs/HANDOFF.md](docs/HANDOFF.md)

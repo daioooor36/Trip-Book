@@ -14,17 +14,17 @@ class CsvCodecTest {
     // 구글 시트 '파일 > 다운로드 > CSV' 형식 (합계 행 포함)
     private val sheetCsv = """
         일차,항목명,카테고리,금액,통화,환율,원화,환급액(엔),결산액(엔),결산액(원)
-        여행준비,에어프레미아 항공권,항공,"798,600",KRW,,"798,600",,,
-        여행준비,에어포터(캐리어 배송),교통,"2,420",JPY,840,"20,328",,,
-        1 일차,빔즈 스텔라플레이스 (면세),쇼핑,"20,900",JPY,840,"175,560","1,586","19,314","162,238"
-        2 일차,카페 란반 모닝세트 (현금),식비,"2,000",JPY,840,"16,800",,,
-        2 일차,"JR 삿포로>미나미오타루 (2인, IC카드)",교통,"1,600",JPY,840,"13,440",,,
-        3 일차,유니클로 도큐백화점 (12/6 후리스 2장 반품),쇼핑,"-5,480",JPY,840,"-46,032",,,
+        여행준비,왕복 항공권,항공,"500,000",KRW,,"500,000",,,
+        여행준비,공항 수하물 배송,교통,"2,420",JPY,840,"20,328",,,
+        1 일차,편집숍 (면세),쇼핑,"20,900",JPY,840,"175,560","1,586","19,314","162,238"
+        2 일차,카페 모닝세트 (현금),식비,"2,000",JPY,840,"16,800",,,
+        2 일차,"JR 시내>항구 (2인, IC카드)",교통,"1,600",JPY,840,"13,440",,,
+        3 일차,의류 매장 (후리스 반품),쇼핑,"-5,480",JPY,840,"-46,032",,,
         ,,,,,,,,,
         ▼ 통화별 금액,,,,,,,,,
-        JPY,,,"214,887",,,,"10,586",,
-        KRW,,,"1,168,243",,,,,,
-        ▼ 총금액 (원화),,,,,,"2,973,294",,,
+        JPY,,,"21,440",,,,"1,586",,
+        KRW,,,"500,000",,,,,,
+        ▼ 총금액 (원화),,,,,,"680,096",,,
     """.trimIndent()
 
     @Test
@@ -36,7 +36,7 @@ class CsvCodecTest {
         val flight = r.rows[0]
         assertEquals(0, flight.day)
         assertEquals(Category.FLIGHT, flight.category)
-        assertEquals(798_600.0, flight.amount, 0.0)
+        assertEquals(500_000.0, flight.amount, 0.0)
         assertEquals(1.0, flight.rate, 0.0)
 
         val beams = r.rows[2]
@@ -62,7 +62,7 @@ class CsvCodecTest {
 
     @Test
     fun exportThenImportRoundTrips() {
-        val trip = Trip(id = 1, name = "삿포로", currencies = listOf("JPY", "KRW"), members = listOf("나", "민지"))
+        val trip = Trip(id = 1, name = "테스트 여행", currencies = listOf("JPY", "KRW"), members = listOf("나", "민지"))
         val expenses = listOf(
             Expense(id = 1, tripId = 1, day = 1, title = "라멘, 교자", category = Category.FOOD, amount = 2760.0, currency = "JPY", rate = 8.4, shared = true, paidBy = 1, sortKey = 1),
             Expense(id = 2, tripId = 1, day = 2, title = "면세 \"쇼핑\"", category = Category.SHOPPING, amount = 9578.0, currency = "JPY", rate = 8.4, refund = 819.0, payment = Payment.CASH, memo = "여권\n지참", sortKey = 2),
