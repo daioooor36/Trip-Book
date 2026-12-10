@@ -84,6 +84,7 @@ import io.github.daioooor36.tripbook.domain.Exact
 import io.github.daioooor36.tripbook.domain.Money
 import io.github.daioooor36.tripbook.domain.Payment
 import io.github.daioooor36.tripbook.domain.Settler
+import io.github.daioooor36.tripbook.domain.TaxRefund
 import io.github.daioooor36.tripbook.ui.ExpenseDraft
 import io.github.daioooor36.tripbook.ui.theme.RefundColor
 
@@ -216,24 +217,7 @@ fun ExpenseEditor(
                                 label = { Text("장소") }, singleLine = true,
                                 modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) keypad = false },
                             )
-                            val currency = Currencies.get(draft.currency)
-                            OutlinedTextField(
-                                value = draft.refundText,
-                                onValueChange = { v -> onChange { it.copy(refundText = v.filter { c -> c.isDigit() || c == '.' }) } },
-                                label = { Text("면세 환급액 (택스리펀)") }, prefix = { Text(currency.symbol + " ") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) keypad = false },
-                            )
-                            val refund = Money.parse(draft.refundText)
-                            val amount = draft.amount
-                            val rate = draft.krwPerUnit
-                            if (refund != null && refund != 0.0 && amount != null && rate != null) {
-                                Text(
-                                    "결산액 ${Money.amount(amount - refund, draft.currency)} (${Money.krw(Exact.krw(amount, rate) - Exact.krw(refund, rate))})",
-                                    style = MaterialTheme.typography.bodyMedium, color = RefundColor, fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                            if (!draft.isRefund) RefundSection(draft, onChange, onFocus = { keypad = false })
                             OutlinedTextField(
                                 value = draft.memo, onValueChange = { v -> onChange { it.copy(memo = v) } },
                                 label = { Text("메모") }, minLines = 2,
@@ -791,3 +775,148 @@ private fun CheckDot(checked: Boolean, description: String, onClick: () -> Unit)
         }
     }
 }
+
+/**
+ * 면세 환급(택스리펀): 환급액을 직접 넣거나, 세율·수수료율로 계산해서 넣는다.
+ * 세율·수수료율·세금 포함 여부는 기기에 기억해 다음 지출에도 그대로 쓴다 (통화별 세율).
+ * 저장되는 값은 환급액 하나뿐이라 CSV·정산 규칙은 그대로다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RefundSection(
+    draft: ExpenseDraft,
+    onChange: ((ExpenseDraft) -> ExpenseDraft) -> Unit,
+    onFocus: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("tripbook", android.content.Context.MODE_PRIVATE) }
+    val currency = Currencies.get(draft.currency)
+    val presets = TaxRefund.presets(currency.code)
+    var calc by rememberSaveable(draft.id) { mutableStateOf(false) }
+    var taxText by rememberSaveable(draft.id, currency.code) {
+        mutableStateOf(prefs.getString("refund.tax.${currency.code}", null) ?: plainPercent(presets.first()))
+    }
+    var feeText by rememberSaveable(draft.id) { mutableStateOf(prefs.getString("refund.fee", null) ?: "0") }
+    var included by rememberSaveable(draft.id) { mutableStateOf(prefs.getBoolean("refund.included", true)) }
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("면세 환급 (택스리펀)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { calc = !calc }) { Text(if (calc) "계산 닫기" else "세율로 계산") }
+        }
+        OutlinedTextField(
+            value = draft.refundText,
+            onValueChange = { v -> onChange { it.copy(refundText = v.filter { c -> c.isDigit() || c == '.' }) } },
+            label = { Text("환급받은 금액") }, prefix = { Text(currency.symbol + " ") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            ),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        )
+
+        AnimatedVisibility(calc) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("세율", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.forEach { p ->
+                        PillChip("${plainPercent(p)}%", Money.parse(taxText) == p, onClick = { taxText = plainPercent(p) })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PercentField("세율", taxText, { taxText = it }, onFocus, Modifier.weight(1f))
+                    PercentField("환급 수수료율", feeText, { feeText = it }, onFocus, Modifier.weight(1f))
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { included = !included }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("가격에 세금 포함", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (included) "일본·유럽처럼 표시 가격 안에 세금이 들어 있음" else "미국처럼 세금이 따로 붙음",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(checked = included, onCheckedChange = { included = it })
+                }
+                val amount = draft.amount
+                val taxRate = Money.parse(taxText)
+                val feeRate = Money.parse(feeText) ?: 0.0
+                if (amount != null && amount > 0 && taxRate != null && taxRate >= 0 && feeRate >= 0) {
+                    val r = TaxRefund.calculate(amount, taxRate, feeRate, included, currency.decimals)
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            RefundLine("세금 (${plainPercent(taxRate)}%${if (included) ", 포함가 기준" else ""})", Money.amount(r.tax, currency.code))
+                            if (feeRate > 0) RefundLine("수수료 (구매 금액의 ${plainPercent(feeRate)}%)", "−" + Money.amount(r.fee, currency.code))
+                            RefundLine("예상 환급액", Money.amount(r.refund, currency.code), strong = true)
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            onChange { it.copy(refundText = plainAmount(r.refund, currency.decimals)) }
+                            prefs.edit()
+                                .putString("refund.tax.${currency.code}", taxText)
+                                .putString("refund.fee", feeText)
+                                .putBoolean("refund.included", included)
+                                .apply()
+                            calc = false
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("환급액에 넣기") }
+                    Text(
+                        "세금은 끝전을 버리고 수수료는 올려서 계산해요. 실제 환급 영수증 금액이 다르면 위 칸을 직접 고쳐 주세요.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text("위에서 금액을 먼저 입력하세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        val refund = Money.parse(draft.refundText)
+        val amount = draft.amount
+        val rate = draft.krwPerUnit
+        if (refund != null && refund != 0.0 && amount != null && rate != null) {
+            Text(
+                "결산액 ${Money.amount(amount - refund, draft.currency)} (${Money.krw(Exact.krw(amount, rate) - Exact.krw(refund, rate))}) · 통계·정산에 반영돼요",
+                style = MaterialTheme.typography.bodyMedium, color = RefundColor, fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PercentField(label: String, value: String, onValue: (String) -> Unit, onFocus: () -> Unit, modifier: Modifier) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { v -> onValue(v.filter { c -> c.isDigit() || c == '.' }.take(6)) },
+        label = { Text(label) }, suffix = { Text("%") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
+        modifier = modifier.onFocusChanged { if (it.isFocused) onFocus() },
+    )
+}
+
+@Composable
+private fun RefundLine(label: String, value: String, strong: Boolean = false) {
+    Row {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium, color = if (strong) RefundColor else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+private fun plainPercent(v: Double): String =
+    java.math.BigDecimal(v.toString()).stripTrailingZeros().toPlainString()
+
+private fun plainAmount(v: Double, decimals: Int): String =
+    java.math.BigDecimal(v.toString()).setScale(decimals, java.math.RoundingMode.DOWN).stripTrailingZeros().toPlainString()

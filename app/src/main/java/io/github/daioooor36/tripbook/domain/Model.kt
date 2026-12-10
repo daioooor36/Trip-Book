@@ -109,6 +109,46 @@ object Exact {
         decimal(amount).multiply(decimal(rate)).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
 }
 
+/**
+ * 면세 환급액 계산.
+ * - 세금 = 세금 포함 가격이면 금액 × 세율/(100+세율), 아니면 금액 × 세율/100
+ * - 수수료 = 금액 × 수수료율/100 (환급 창구가 구매 금액 기준으로 떼는 방식. 예: 일본 1.55%)
+ * - 환급액 = 세금 − 수수료 (0 미만이면 0), 통화 소수 자리에서 **버림** (실제 환급은 보통 끝전을 버린다)
+ * 모두 BigDecimal로 계산해 부동소수 오차가 없다.
+ */
+object TaxRefund {
+    data class Result(val tax: Double, val fee: Double, val refund: Double)
+
+    /** 통화별로 먼저 보여줄 세율(%) */
+    fun presets(currency: String): List<Double> = when (currency) {
+        "JPY" -> listOf(10.0, 8.0)
+        "KRW" -> listOf(10.0)
+        "EUR" -> listOf(20.0, 19.0, 10.0)
+        "GBP" -> listOf(20.0)
+        "THB" -> listOf(7.0)
+        "SGD" -> listOf(9.0)
+        "TWD" -> listOf(5.0)
+        "CHF" -> listOf(8.1)
+        "AUD" -> listOf(10.0)
+        "CNY" -> listOf(13.0)
+        else -> listOf(10.0)
+    }
+
+    fun calculate(amount: Double, taxRate: Double, feeRate: Double, taxIncluded: Boolean, decimals: Int): Result {
+        val a = Exact.decimal(amount)
+        val r = Exact.decimal(taxRate)
+        val hundred = java.math.BigDecimal(100)
+        val mc = java.math.MathContext.DECIMAL64
+        val tax = if (taxIncluded) a.multiply(r).divide(hundred.add(r), mc) else a.multiply(r).divide(hundred, mc)
+        val fee = a.multiply(Exact.decimal(feeRate)).divide(hundred, mc)
+        val down = java.math.RoundingMode.DOWN
+        val taxR = tax.setScale(decimals, down)
+        val feeR = fee.setScale(decimals, java.math.RoundingMode.UP) // 수수료는 올림 → 환급액을 크게 잡지 않음
+        val refund = taxR.subtract(feeR).max(java.math.BigDecimal.ZERO).setScale(decimals, down)
+        return Result(taxR.toDouble(), feeR.toDouble(), refund.toDouble())
+    }
+}
+
 object Money {
     private val symbols = DecimalFormatSymbols(Locale.KOREA)
 
