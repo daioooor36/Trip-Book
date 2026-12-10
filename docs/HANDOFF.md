@@ -357,6 +357,7 @@ MainActivity ──> TripBookApp (ui/App.kt)
 - 사진 위 정보는 반투명 칩(`GlassChip`)과 아래쪽 어두운 그라데이션(`CoverHero`)
 - 탭 아이콘은 `material-icons-extended`(R8이 안 쓰는 아이콘 제거, APK 약 1.5MB)
 - 동행자 색은 인덱스별 8색(`memberColor`), 카테고리 색은 `Category.color`
+- **앱 아이콘** (`res/drawable/ic_launcher_*.xml`, 미리보기 `docs/icon-preview.png`): 청록→짙은 청색 그라데이션 바탕, 살짝 기운 흰 영수증(톱니 아래 끝, 청록 비행기, 가계부 줄), 오른쪽 아래 금색 ₩ 동전. 전체를 84%로 줄여 적응형 아이콘 안전 영역(지름 66dp) 안에 둠. 테마 아이콘용 단색 버전은 `ic_launcher_monochrome.xml`(외곽선)
 
 ---
 
