@@ -35,6 +35,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -46,9 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -177,14 +179,25 @@ fun ExpenseEditor(
                 }
 
                 Labeled("결제수단") {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        Payment.entries.forEachIndexed { i, p ->
-                            SegmentedButton(
-                                selected = draft.payment == p,
-                                onClick = { onChange { it.copy(payment = p) } },
-                                shape = SegmentedButtonDefaults.itemShape(i, Payment.entries.size),
-                                icon = {},
-                            ) { Text(p.label, maxLines = 1) }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Payment.entries.forEach { p ->
+                            val selected = draft.payment == p
+                            Box(
+                                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent)
+                                    .clickable { onChange { it.copy(payment = p) } },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    p.label, maxLines = 1, softWrap = false,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -526,8 +539,12 @@ private fun DayPill(title: String, subtitle: String?, selected: Boolean, onClick
     }
 }
 
-/** 결제한 사람 + 나눠 낼 사람. 동행자가 많아도 한눈에 보이도록 줄바꿈 배치 */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * 함께한 사람: 한 사람에 한 줄, 오른쪽에 '결제'와 '함께' 체크 두 개 (트리플 방식).
+ * - 결제: 결제한 사람. 여러 명 체크하면 결제액을 나눠 낸 것으로 본다
+ * - 함께: 이 지출을 나눠 내는 사람. 이름 아래에 1원 단위 부담액
+ * 동행자가 많으면(5명 이상) 처음엔 한 줄 요약만 보이고, 누르면 펼친다 (Splitwise의 '결제·분담 요약' 참고).
+ */
 @Composable
 private fun PeopleSection(
     draft: ExpenseDraft,
@@ -537,87 +554,239 @@ private fun PeopleSection(
 ) {
     val members = trip.members
     val n = members.size
-    var multiPay by rememberSaveable(draft.id) { mutableStateOf(draft.payers.size > 1) }
+    val many = n >= 5
+    var expanded by rememberSaveable(draft.id, n >= 5) { mutableStateOf(!many) }
 
-    if (n <= 1) {
-        Labeled("함께한 사람") {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                MemberAvatar(members.firstOrNull() ?: "나", 0, selected = true, onClick = {})
-                AddMemberAvatar(onAdd)
-            }
-            Text(
-                "동행자를 추가하면 누가 결제했고 누구와 나눴는지 기록해 1/N 정산을 할 수 있어요.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        return
-    }
-
-    Labeled("결제한 사람", trailing = {
-        TextButton(onClick = {
-            multiPay = !multiPay
-            if (!multiPay && draft.payers.size > 1) onChange { it.copy(payers = setOf(it.payers.min())) }
-        }) { Text(if (multiPay) "한 명만" else "여러 명이 나눠 결제") }
-    }) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            members.forEachIndexed { i, name ->
-                MemberAvatar(
-                    name = if (i == 0) "$name(나)" else name, index = i, selected = i in draft.payers,
-                    onClick = {
-                        onChange { d ->
-                            if (!multiPay) d.copy(payers = setOf(i))
-                            else {
-                                val next = if (i in d.payers) d.payers - i else d.payers + i
-                                d.copy(payers = next.ifEmpty { setOf(i) })
-                            }
-                        }
-                    },
-                )
-            }
-            AddMemberAvatar(onAdd)
-        }
-    }
-
-    // 미리보기용 지출로 1원 단위까지 정확한 분담액 계산
+    // 미리보기용 지출로 1원 단위까지 정확한 분담액·결제액 계산
     val preview = draft.amount?.let { draft.copy(sortKey = 0).toExpense(trip.id) }
     val shares = preview?.let { Settler.shares(it, n) }
-    Labeled("나눠 낼 사람", trailing = {
-        Row {
-            TextButton(onClick = { onChange { it.copy(participants = (0 until n).toSet()) } }) { Text("전원") }
-            TextButton(onClick = { onChange { it.copy(participants = it.payers.toSet()) } }) { Text("결제자만") }
+    val paid = preview?.let { Settler.payments(it, n) }
+    fun nameOf(i: Int) = members.getOrElse(i) { "?" }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "함께한 사람", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
+            if (n > 1 && expanded) {
+                ColumnLabel("결제")
+                ColumnLabel("함께", onClick = {
+                    // '함께' 머리글: 전원 ↔ 결제자만
+                    onChange { d ->
+                        if (d.participants.size == n) d.copy(participants = d.payers.toSet())
+                        else d.copy(participants = (0 until n).toSet())
+                    }
+                })
+            }
         }
-    }) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            members.forEachIndexed { i, name ->
-                val selected = i in draft.participants
-                MemberAvatar(
-                    name = if (i == 0) "$name(나)" else name, index = i, selected = selected,
-                    badge = if (selected && shares != null) Money.krw(shares[i]) else null,
-                    onClick = {
-                        onChange { d ->
-                            val next = if (i in d.participants) d.participants - i else d.participants + i
-                            d.copy(participants = next.ifEmpty { d.participants })
-                        }
-                    },
+
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            if (n > 1) {
+                // 요약 줄 (많을 때는 이 줄만 보이고, 누르면 펼침)
+                PeopleSummary(
+                    draft = draft, n = n, nameOf = ::nameOf,
+                    perHead = shares?.let { s -> draft.participants.minOfOrNull { s[it] } to draft.participants.maxOfOrNull { s[it] } },
+                    expanded = expanded, collapsible = many,
+                    onToggle = { expanded = !expanded },
                 )
             }
-            AddMemberAvatar(onAdd)
+            AnimatedVisibility(expanded || n <= 1) {
+                Column {
+                    members.forEachIndexed { i, name ->
+                        if (n > 1 || i == 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerLowest, thickness = 1.dp)
+                        PersonRow(
+                            index = i,
+                            name = name,
+                            isMe = i == 0,
+                            payer = i in draft.payers,
+                            together = i in draft.participants,
+                            detail = buildList {
+                                if (paid != null && draft.payers.size > 1 && i in draft.payers) add("결제 ${Money.krw(paid[i])}")
+                                if (shares != null && i in draft.participants && n > 1) add("부담 ${Money.krw(shares[i])}")
+                            }.joinToString(" · ").ifEmpty { null },
+                            showChecks = n > 1,
+                            onPayer = {
+                                onChange { d ->
+                                    val next = if (i in d.payers) d.payers - i else d.payers + i
+                                    d.copy(payers = next.ifEmpty { d.payers })
+                                }
+                            },
+                            onTogether = {
+                                onChange { d ->
+                                    val next = if (i in d.participants) d.participants - i else d.participants + i
+                                    d.copy(participants = next.ifEmpty { d.participants })
+                                }
+                            },
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerLowest, thickness = 1.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.PersonAdd, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
+                        Spacer(Modifier.width(12.dp))
+                        Text("동행자 추가", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        if (n <= 1) {
+            Text(
+                "동행자를 추가하면 누가 결제했고 누구와 함께 썼는지 기록해 1/N 정산을 할 수 있어요.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@Column
         }
         val k = draft.participants.size
-        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        val rest = preview?.let { Math.floorMod(it.netKrw, k.toLong()) } ?: 0L
+        Text(
+            when {
+                draft.isPersonal -> "${nameOf(draft.payers.first())}의 개인 지출이에요 · 정산에 들어가지 않아요"
+                rest != 0L -> "나누어떨어지지 않는 ${rest}원은 결제자부터 1원씩 더 부담해요"
+                else -> "'함께'를 누르면 전원 ↔ 결제자만으로 바꿀 수 있어요"
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ColumnLabel(text: String, onClick: (() -> Unit)? = null) {
+    Box(
+        Modifier.width(52.dp).clip(RoundedCornerShape(8.dp))
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text, style = MaterialTheme.typography.labelLarge,
+            color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** "이건 결제 · 10명 함께 · 1인 54,499~54,500원" + 겹친 아바타 */
+@Composable
+private fun PeopleSummary(
+    draft: ExpenseDraft,
+    n: Int,
+    nameOf: (Int) -> String,
+    perHead: Pair<Long?, Long?>?,
+    expanded: Boolean,
+    collapsible: Boolean,
+    onToggle: () -> Unit,
+) {
+    val payers = draft.payers.sorted()
+    val together = draft.participants.sorted()
+    Row(
+        Modifier.fillMaxWidth()
+            .let { if (collapsible) it.clickable(onClick = onToggle) else it }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 함께하는 사람 겹친 아바타 (최대 4 + 나머지 수)
+        Box(Modifier.width((32 + 22 * ((together.size.coerceAtMost(4) - 1).coerceAtLeast(0) + if (together.size > 4) 1 else 0)).dp).height(32.dp)) {
+            together.take(4).forEachIndexed { pos, m ->
+                Box(
+                    Modifier.offset(x = (pos * 22).dp).size(32.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainer).padding(2.dp)
+                        .clip(CircleShape).background(memberColor(m)),
+                    contentAlignment = Alignment.Center,
+                ) { Text(nameOf(m).take(1), color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+            }
+            if (together.size > 4) {
+                Box(
+                    Modifier.offset(x = (4 * 22).dp).size(32.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainer).padding(2.dp)
+                        .clip(CircleShape).background(MaterialTheme.colorScheme.inverseSurface),
+                    contentAlignment = Alignment.Center,
+                ) { Text("+${together.size - 4}", color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            val payerText = if (payers.size <= 2) payers.joinToString(", ") { nameOf(it) } else "${nameOf(payers.first())} 외 ${payers.size - 1}명"
             Text(
-                when {
-                    draft.isPersonal -> "${members.getOrElse(draft.payers.first()) { "?" }}의 개인 지출이에요 (정산에 포함되지 않아요)"
-                    preview != null -> "${k}명이 나눠요 · 결산 ${Money.krw(preview.netKrw)}" +
-                        if (Math.floorMod(preview.netKrw, k.toLong()) != 0L) {
-                            val rest = Math.floorMod(preview.netKrw, k.toLong())
-                            " · 나누어떨어지지 않는 ${rest}원은 결제자부터 1원씩 더 부담"
-                        } else ""
-                    else -> "${k}명이 나눠요"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                "$payerText 결제 · ${if (together.size == n) "전원 ${n}명" else "${together.size}명"} 함께",
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            val (lo, hi) = perHead ?: (null to null)
+            if (lo != null && hi != null && together.size > 1) {
+                Text(
+                    "1인 " + if (lo == hi) Money.krw(lo) else "${Money.krw(lo)}~${Money.krw(hi)}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        if (collapsible) {
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                if (expanded) "접기" else "펼치기", tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PersonRow(
+    index: Int,
+    name: String,
+    isMe: Boolean,
+    payer: Boolean,
+    together: Boolean,
+    detail: String?,
+    showChecks: Boolean,
+    onPayer: () -> Unit,
+    onTogether: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(32.dp).clip(CircleShape).background(memberColor(index)), contentAlignment = Alignment.Center) {
+            Text(name.take(1).ifEmpty { "?" }, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isMe) {
+                    Text("나 ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+                Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        if (showChecks) {
+            CheckDot(payer, "$name 결제", onPayer)
+            CheckDot(together, "$name 함께", onTogether)
+        }
+    }
+}
+
+@Composable
+private fun CheckDot(checked: Boolean, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.width(52.dp).height(48.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(28.dp).clip(CircleShape)
+                .background(if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest)
+                .border(if (checked) 0.dp else 1.5.dp, if (checked) Color.Transparent else MaterialTheme.colorScheme.outlineVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.Check, contentDescription = description + if (checked) " 선택됨" else "",
+                tint = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.size(17.dp),
             )
         }
     }
