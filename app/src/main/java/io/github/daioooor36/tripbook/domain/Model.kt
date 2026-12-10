@@ -100,6 +100,15 @@ object Currencies {
     fun isKnown(code: String) = byCode.containsKey(code.uppercase(Locale.ROOT))
 }
 
+/** 돈 계산은 부동소수점 대신 10진수로: 2420 × 8.4 가 20327.999… 이 되는 일을 막는다 */
+object Exact {
+    fun decimal(v: Double): java.math.BigDecimal = java.math.BigDecimal(v.toString())
+
+    /** amount × rate 를 원 단위로 반올림 (0.5는 0에서 먼 쪽으로, 음수도 대칭) */
+    fun krw(amount: Double, rate: Double): Long =
+        decimal(amount).multiply(decimal(rate)).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
+}
+
 object Money {
     private val symbols = DecimalFormatSymbols(Locale.KOREA)
 

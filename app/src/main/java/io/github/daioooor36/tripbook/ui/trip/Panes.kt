@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,7 +69,7 @@ import kotlin.math.roundToLong
 @Composable
 private fun AdaptiveColumns(wide: Boolean, left: @Composable ColumnScope.() -> Unit, right: @Composable ColumnScope.() -> Unit) {
     if (wide) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = left)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = right)
         }
@@ -79,15 +83,23 @@ private fun AdaptiveColumns(wide: Boolean, left: @Composable ColumnScope.() -> U
 
 @Composable
 private fun PaneCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        elevation = CardDefaults.cardElevation(1.dp),
+    SectionCard {
+        title?.let { SectionTitle(it) }
+        content()
+    }
+}
+
+/** 화면 맨 위의 진한 그라데이션 요약 카드 */
+@Composable
+private fun GradientHero(content: @Composable ColumnScope.() -> Unit) {
+    val p = MaterialTheme.colorScheme.primary
+    Column(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)
+            .background(Brush.linearGradient(listOf(p, Color(0xFF0B7A8F))))
+            .padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            title?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-            content()
-        }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { content() }
     }
 }
 
@@ -110,29 +122,31 @@ fun StatsPane(trip: Trip, expenses: List<Expense>, wide: Boolean) {
         left = {
             PaneCard("카테고리별 지출") {
                 if (summary.refundKrw != 0L) {
-                    Row {
-                        FilterChip(selected = !applyRefund, onClick = { applyRefund = false }, label = { Text("결제 금액") })
-                        Spacer(Modifier.width(6.dp))
-                        FilterChip(selected = applyRefund, onClick = { applyRefund = true }, label = { Text("환급 반영") })
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainer).padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        PillChip("결제 금액", !applyRefund, onClick = { applyRefund = false })
+                        PillChip("환급 반영", applyRefund, onClick = { applyRefund = true })
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
                     val track = MaterialTheme.colorScheme.surfaceContainer
                     Canvas(Modifier.size(200.dp)) {
-                        val stroke = 34.dp.toPx()
+                        val stroke = 26.dp.toPx()
                         val d = size.minDimension - stroke
                         val topLeft = Offset((size.width - d) / 2, (size.height - d) / 2)
                         drawArc(track, 0f, 360f, false, topLeft, Size(d, d), style = Stroke(stroke))
                         var start = -90f
                         cats.filter { it.krw > 0 }.forEach { c ->
                             val sweep = 360f * c.krw / total.coerceAtLeast(1)
-                            drawArc(Color(c.category.color), start, sweep - 0.8f, false, topLeft, Size(d, d), style = Stroke(stroke))
+                            drawArc(Color(c.category.color), start, (sweep - 1.5f).coerceAtLeast(0.5f), false, topLeft, Size(d, d), style = Stroke(stroke, cap = StrokeCap.Butt))
                             start += sweep
                         }
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(if (applyRefund) "결산 합계" else "총 지출", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(Money.krw(total), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Text(Money.krw(total), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                     }
                 }
                 cats.forEach { CategoryBar(it.category, it.krw, it.ratio) }
@@ -204,7 +218,13 @@ private fun Bar(ratio: Float, color: Color) {
 // ---------------- 1/N 정산 ----------------
 
 @Composable
-fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMembers: () -> Unit) {
+fun SettlementPane(
+    trip: Trip,
+    expenses: List<Expense>,
+    wide: Boolean,
+    onEditMembers: () -> Unit,
+    onShare: (String) -> Unit,
+) {
     if (trip.members.size < 2) {
         Column(
             Modifier.fillMaxSize().padding(32.dp),
@@ -215,7 +235,7 @@ fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMem
             Text("동행자를 추가하면 1/N 정산을 할 수 있어요", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             Spacer(Modifier.height(6.dp))
             Text(
-                "지출을 기록할 때 '공동경비'로 표시하고 결제한 사람을 고르면, 누가 누구에게 얼마를 보내야 하는지 계산해 드려요.",
+                "지출을 기록할 때 결제한 사람과 나눠 낼 사람을 고르면, 누가 누구에게 얼마를 보내야 하는지 1원 단위까지 계산해 드려요.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 420.dp),
             )
@@ -225,16 +245,18 @@ fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMem
         return
     }
     val s = Settler.settle(trip.members, expenses)
-    val sharedCount = expenses.count { it.shared }
+    val verified = s.verified
 
     AdaptiveColumns(
         wide,
         left = {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("공동경비 ${sharedCount}건 · ${trip.members.size}명", style = MaterialTheme.typography.labelLarge)
-                    Text(Money.krw(s.sharedTotal), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("1인당 ${Money.krw(s.perPerson)}", style = MaterialTheme.typography.titleMedium)
+            GradientHero {
+                Text("함께 쓴 돈 ${s.sharedCount}건 · ${trip.members.size}명", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.85f))
+                Text(Money.krw(s.sharedTotal), style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp))
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassChip("송금 ${s.transfers.size}번이면 끝", strong = true)
+                    if (verified) GlassChip("✓ 검산 완료")
                 }
             }
             PaneCard("보낼 돈") {
@@ -243,14 +265,32 @@ fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMem
                 }
                 s.transfers.forEach { t ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(trip.members[t.from], fontWeight = FontWeight.Bold)
+                        MemberDot(t.from, trip.members[t.from])
                         Text("  →  ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(trip.members[t.to], fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        MemberDot(t.to, trip.members[t.to])
+                        Spacer(Modifier.weight(1f))
                         Text(Money.krw(t.amount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+                // 검산 결과
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (verified) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        if (verified) "✓ 검산 완료 · 보낼 돈 합계 ${Money.krw(s.transfers.sumOf { it.amount })} = 받을 돈 합계, 부담액 합계 = 함께 쓴 돈"
+                        else "⚠ 검산 불일치 · 이 화면을 캡처해 개발자에게 알려 주세요",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+                Button(
+                    enabled = verified,
+                    onClick = { onShare(Settler.shareText(trip.name, s)) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("정산 결과 보내기 (카카오톡 등)") }
                 Text(
-                    "공동경비로 표시한 지출만 똑같이 나누고, 면세 환급액은 빼고 계산해요.",
+                    "지출마다 결산 원화(환급 반영)를 나눠 낼 사람 수로 나누고, 나누어떨어지지 않는 몇 원은 결제자부터 1원씩 더 부담해요. 외화는 기록한 환율로 원화로 바꿔 계산해요.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -259,8 +299,9 @@ fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMem
             PaneCard("사람별 내역") {
                 s.members.forEach { m ->
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row {
-                            Text(m.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MemberDot(m.index, if (m.index == 0) "${m.name}(나)" else m.name)
+                            Spacer(Modifier.weight(1f))
                             val b = m.balance
                             Text(
                                 when {
@@ -272,8 +313,8 @@ fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMem
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        KeyValue("공동경비 결제", Money.krw(m.paidShared))
-                        KeyValue("공동경비 부담 (1/N)", Money.krw(m.share))
+                        KeyValue("함께 쓴 돈 중 결제", Money.krw(m.paidShared))
+                        KeyValue("함께 쓴 돈 중 부담", Money.krw(m.share))
                         KeyValue("개인 지출", Money.krw(m.personal))
                         KeyValue("총 사용액", Money.krw(m.totalSpent), bold = true)
                     }
@@ -283,6 +324,17 @@ fun SettlementPane(trip: Trip, expenses: List<Expense>, wide: Boolean, onEditMem
             OutlinedButton(onClick = onEditMembers) { Text("동행자 편집") }
         },
     )
+}
+
+@Composable
+private fun MemberDot(index: Int, name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(memberColor(index)), contentAlignment = Alignment.Center) {
+            Text(name.take(1), style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(name, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable

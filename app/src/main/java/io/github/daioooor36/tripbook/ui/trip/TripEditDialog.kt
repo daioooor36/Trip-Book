@@ -1,5 +1,21 @@
 package io.github.daioooor36.tripbook.ui.trip
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import io.github.daioooor36.tripbook.data.CoverStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -73,7 +89,16 @@ fun dayHeader(trip: Trip, day: Int): String {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave: (Trip) -> Unit) {
+fun TripEditDialog(
+    initial: Trip?,
+    wide: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Trip) -> Unit,
+    /** 기존 여행의 동행자 삭제 (DB에서 지출의 결제자·나눌 사람 순번을 함께 정리). 결과를 콜백으로 */
+    onRemoveMember: ((Int, (Boolean) -> Unit) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val base = initial ?: Trip(name = "", currencies = listOf("JPY", "KRW"))
     var name by remember { mutableStateOf(base.name) }
     var start by remember { mutableStateOf(base.startDate) }
@@ -87,8 +112,26 @@ fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave:
     val members = remember { mutableStateListOf<String>().apply { addAll(base.members.ifEmpty { listOf("나") }) } }
     var newMember by remember { mutableStateOf("") }
     var pickDates by remember { mutableStateOf(false) }
+    val originalMemberCount = remember { base.members.size }
+    var cover by remember { mutableStateOf(base.coverImage) }
+    var coverLoading by remember { mutableStateOf(false) }
+    val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            coverLoading = true
+            val saved = withContext(Dispatchers.IO) { runCatching { CoverStore.save(context, uri) }.getOrNull() }
+            coverLoading = false
+            if (saved != null) {
+                if (cover != base.coverImage) CoverStore.delete(context, cover) // 이번에 고른 사진을 다시 바꾸면 정리
+                cover = saved
+            }
+        }
+    }
+    val dismiss = {
+        if (cover != base.coverImage) CoverStore.delete(context, cover)
+        onDismiss()
+    }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = if (wide) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.extraSmall,
             color = MaterialTheme.colorScheme.surface,
@@ -96,7 +139,7 @@ fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave:
         ) {
             Column(Modifier.imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "닫기") }
+                    IconButton(onClick = dismiss) { Icon(Icons.Filled.Close, "닫기") }
                     Text(if (initial == null) "새 여행" else "여행 정보", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     Button(
                         enabled = name.isNotBlank(),
@@ -104,8 +147,10 @@ fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave:
                             val rates = currencies.filter { it != "KRW" }.mapNotNull { code ->
                                 Money.parse(rateTexts[code].orEmpty())?.takeIf { it > 0 }?.let { code to it / Currencies.get(code).quoteUnit }
                             }.toMap()
+                            if (cover != base.coverImage) CoverStore.delete(context, base.coverImage)
                             onSave(
                                 base.copy(
+                                    coverImage = cover,
                                     name = name.trim(),
                                     startDate = start,
                                     endDate = end ?: start,
@@ -126,6 +171,26 @@ fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave:
                         label = { Text("여행 이름") }, placeholder = { Text("예: 삿포로 3박 4일") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                     )
+
+                    Section("대표 사진") {
+                        Box(
+                            Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp))
+                                .clickable { pickCover.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        ) {
+                            CoverImage(base.copy(name = name.ifBlank { "여행" }, coverImage = cover), Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+                            if (coverLoading) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                            else Text(
+                                if (cover == null) "📷  사진 고르기" else "📷  사진 바꾸기",
+                                color = Color.White, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+                        if (cover != null) TextButton(onClick = {
+                            if (cover != base.coverImage) CoverStore.delete(context, cover)
+                            cover = null
+                        }) { Text("사진 없애기") }
+                    }
 
                     Section("여행 기간") {
                         OutlinedButton(onClick = { pickDates = true }, modifier = Modifier.fillMaxWidth()) {
@@ -176,8 +241,13 @@ fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave:
                                     label = { Text(if (i == 0) "나" else "동행자 $i") },
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (i > 0 && i == members.lastIndex) {
-                                    IconButton(onClick = { members.removeAt(i) }) { Icon(Icons.Filled.Close, "삭제") }
+                                if (i > 0) {
+                                    IconButton(onClick = {
+                                        val remove = onRemoveMember
+                                        if (i < originalMemberCount && remove != null) {
+                                            remove(i) { ok -> if (ok && i < members.size) members.removeAt(i) }
+                                        } else members.removeAt(i)
+                                    }) { Icon(Icons.Filled.Close, "삭제") }
                                 } else Spacer(Modifier.width(48.dp))
                             }
                         }
@@ -192,7 +262,7 @@ fun TripEditDialog(initial: Trip?, wide: Boolean, onDismiss: () -> Unit, onSave:
                             ) { Text("추가") }
                         }
                         Text(
-                            "지출 기록에는 결제한 사람의 순번이 저장되므로, 동행자는 마지막 사람만 지울 수 있어요.",
+                            "결제한 지출이 있는 동행자는 지울 수 없어요. 지우면 그 사람이 나눠 내던 몫은 남은 사람끼리 다시 나눠요.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

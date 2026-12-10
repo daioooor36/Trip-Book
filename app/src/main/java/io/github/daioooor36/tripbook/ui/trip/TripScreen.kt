@@ -52,15 +52,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.daioooor36.tripbook.domain.Category
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.outlined.CurrencyExchange
+import androidx.compose.material.icons.outlined.Handshake
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CurrencyExchange
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.daioooor36.tripbook.ui.TripViewModel
-import io.github.daioooor36.tripbook.ui.readBytes
+import io.github.daioooor36.tripbook.ui.BusyOverlay
+import io.github.daioooor36.tripbook.ui.IMPORT_MIME_TYPES
+import io.github.daioooor36.tripbook.ui.readDocument
 import io.github.daioooor36.tripbook.ui.writeText
 
-enum class TripTab(val label: String, val emoji: String) {
-    LEDGER("가계부", "📒"),
-    STATS("통계", "📊"),
-    SETTLE("1/N 정산", "🤝"),
-    CALC("환율", "💱"),
+enum class TripTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    LEDGER("가계부", Icons.AutoMirrored.Outlined.ReceiptLong, Icons.AutoMirrored.Rounded.ReceiptLong),
+    STATS("통계", Icons.Outlined.PieChart, Icons.Rounded.PieChart),
+    SETTLE("1/N 정산", Icons.Outlined.Handshake, Icons.Rounded.Handshake),
+    CALC("환율", Icons.Outlined.CurrencyExchange, Icons.Rounded.CurrencyExchange),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,6 +92,8 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
     val state by vm.state.collectAsState()
     val draft by vm.draft.collectAsState()
     val message by vm.message.collectAsState()
+    val busy by vm.busy.collectAsState()
+    val pending by vm.pending.collectAsState()
     val snackbar = remember { SnackbarHostState() }
 
     var tab by rememberSaveable { mutableStateOf(TripTab.LEDGER) }
@@ -77,15 +101,15 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
     var categoryFilter by rememberSaveable { mutableStateOf<Category?>(null) }
     var editTrip by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var pendingImport by remember { mutableStateOf<ByteArray?>(null) }
 
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.consumeMessage() } }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null) vm.exportCsv { csv -> runCatching { context.writeText(uri, csv) } }
+        if (uri != null) vm.exportCsv { csv -> context.writeText(uri, csv) }
     }
+    var importUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching { context.readBytes(uri) }.onSuccess { pendingImport = it }
+        if (uri != null) importUri = uri
     }
 
     // 접힌 화면에서 입력 중이면 뒤로가기 = 입력 닫기
@@ -100,49 +124,64 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
         ExpenseEditor(
             draft = draft!!, trip = trip, expenses = s.expenses, embedded = false,
             onChange = vm::updateDraft, onSave = { vm.saveDraft(it) }, onDelete = vm::deleteDraftExpense, onClose = vm::closeDraft,
+            onAddMember = { vm.addMember(it) },
         )
         return
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = { vm.closeDraft(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "여행 목록") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                navigationIcon = { IconButton(onClick = { vm.closeDraft(); onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "여행 목록") } },
                 title = {
-                    Column {
-                        Text(trip.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        periodText(trip)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
+                    Text(
+                        if (tab == TripTab.LEDGER) trip.name else "${trip.name} · ${tab.label}",
+                        style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 actions = {
-                    IconButton(onClick = { editTrip = true }) { Icon(Icons.Filled.Edit, "여행 정보") }
+                    IconButton(onClick = { editTrip = true }) { Icon(Icons.Rounded.Tune, "여행 정보·동행자") }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "메뉴") }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "메뉴") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("CSV로 내보내기") }, onClick = { menu = false; exportLauncher.launch("${trip.name}.csv") })
-                            DropdownMenuItem(text = { Text("CSV 가져오기") }, onClick = {
-                                menu = false
-                                importLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/csv", "*/*"))
-                            })
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.FileDownload, null) },
+                                text = { Text("CSV로 내보내기") }, onClick = { menu = false; exportLauncher.launch("${trip.name}.csv") },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.FileUpload, null) },
+                                text = { Text("CSV·엑셀 가져오기") },
+                                onClick = { menu = false; importLauncher.launch(IMPORT_MIME_TYPES) },
+                            )
                         }
                     }
                 },
             )
         },
         bottomBar = {
-            if (!wide) NavigationBar {
+            if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest, tonalElevation = 0.dp) {
                 TripTab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Text(t.emoji, style = MaterialTheme.typography.titleMedium) },
-                        label = { Text(t.label) },
+                        icon = { Icon(if (tab == t) t.selectedIcon else t.icon, null) },
+                        label = { Text(t.label, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Medium) },
+                        colors = navColors(),
                     )
                 }
             }
         },
         floatingActionButton = {
             if (!wide && tab == TripTab.LEDGER) {
-                ExtendedFloatingActionButton(onClick = { vm.newDraft() }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("지출 추가") })
+                ExtendedFloatingActionButton(
+                    onClick = { vm.newDraft() },
+                    icon = { Icon(Icons.Rounded.Add, null) },
+                    text = { Text("지출 추가", fontWeight = FontWeight.Bold) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(50),
+                )
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -150,20 +189,29 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
         Row(Modifier.padding(padding).fillMaxSize()) {
             if (wide) {
                 NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.background,
                     header = {
-                        FloatingActionButton(onClick = { tab = TripTab.LEDGER; vm.newDraft() }) { Icon(Icons.Filled.Add, "지출 추가") }
-                        Spacer(Modifier.height(8.dp))
+                        FloatingActionButton(
+                            onClick = { tab = TripTab.LEDGER; vm.newDraft() },
+                            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = RoundedCornerShape(18.dp),
+                        ) { Icon(Icons.Rounded.Add, "지출 추가") }
+                        Spacer(Modifier.height(12.dp))
                     },
                 ) {
                     TripTab.entries.forEach { t ->
                         NavigationRailItem(
                             selected = tab == t, onClick = { tab = t },
-                            icon = { Text(t.emoji, style = MaterialTheme.typography.titleMedium) },
-                            label = { Text(t.label) },
+                            icon = { Icon(if (tab == t) t.selectedIcon else t.icon, null) },
+                            label = { Text(t.label, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Medium) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                         )
                     }
                 }
-                VerticalDivider()
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when (tab) {
@@ -173,14 +221,18 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
                                 trip = trip, expenses = s.expenses, myOnly = myOnly, onMyOnly = { myOnly = it },
                                 category = categoryFilter, onCategory = { categoryFilter = it },
                                 selectedId = draft?.id, onClick = vm::edit, onAddForDay = { vm.newDraft(it) },
-                                modifier = Modifier.weight(1.1f),
+                                modifier = Modifier.weight(1f),
                             )
-                            VerticalDivider()
-                            Surface(Modifier.weight(1f).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Surface(
+                                Modifier.weight(1.08f).fillMaxHeight().padding(top = 4.dp, end = 12.dp, bottom = 12.dp)
+                                    .clip(MaterialTheme.shapes.extraLarge),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            ) {
                                 val d = draft
                                 if (d != null) ExpenseEditor(
                                     draft = d, trip = trip, expenses = s.expenses, embedded = true,
                                     onChange = vm::updateDraft, onSave = { vm.saveDraft(it) }, onDelete = vm::deleteDraftExpense, onClose = vm::closeDraft,
+                                    onAddMember = { vm.addMember(it) },
                                 ) else SidePanelSummary(trip, s.expenses, onAdd = { vm.newDraft() })
                             }
                         }
@@ -191,7 +243,17 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
                         modifier = Modifier.fillMaxSize(),
                     )
                     TripTab.STATS -> StatsPane(trip, s.expenses, wide)
-                    TripTab.SETTLE -> SettlementPane(trip, s.expenses, wide, onEditMembers = { editTrip = true })
+                    TripTab.SETTLE -> SettlementPane(
+                        trip, s.expenses, wide,
+                        onEditMembers = { editTrip = true },
+                        onShare = { text ->
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "정산 결과 보내기"))
+                        },
+                    )
                     TripTab.CALC -> CalculatorPane(trip, vm, wide)
                 }
             }
@@ -199,26 +261,49 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
     }
 
     if (editTrip) {
-        TripEditDialog(initial = trip, wide = wide, onDismiss = { editTrip = false }, onSave = { vm.updateTrip(it); editTrip = false })
+        TripEditDialog(
+            initial = trip, wide = wide,
+            onDismiss = { editTrip = false },
+            onSave = { vm.updateTrip(it); editTrip = false },
+            onRemoveMember = { index, done -> vm.removeMember(index, done) },
+        )
     }
 
-    pendingImport?.let { bytes ->
+    importUri?.let { uri ->
         AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text("CSV 가져오기") },
-            text = { Text("기존 지출 ${s.expenses.size}건에 추가할까요, 아니면 기존 내역을 지우고 CSV 내용으로 바꿀까요?") },
-            confirmButton = { TextButton(onClick = { vm.importCsv(bytes, replace = false); pendingImport = null }) { Text("추가") } },
+            onDismissRequest = { importUri = null },
+            title = { Text("CSV·엑셀 가져오기") },
+            text = { Text("기존 지출 ${s.expenses.size}건에 추가할까요, 아니면 기존 내역을 지우고 파일 내용으로 바꿀까요?") },
+            confirmButton = { TextButton(onClick = { vm.importFile({ context.readDocument(uri) }, replace = false); importUri = null }) { Text("추가") } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { pendingImport = null }) { Text("취소") }
-                    TextButton(onClick = { vm.importCsv(bytes, replace = true); pendingImport = null }) {
+                    TextButton(onClick = { importUri = null }) { Text("취소") }
+                    TextButton(onClick = { vm.importFile({ context.readDocument(uri) }, replace = true); importUri = null }) {
                         Text("바꾸기", color = MaterialTheme.colorScheme.error)
                     }
                 }
             },
         )
     }
+    pending?.let { p ->
+        WhoIsMeDialog(
+            people = p.people,
+            hint = "이 여행의 '${trip.members.first()}'에 해당하는 사람을 골라 주세요.",
+            onPick = vm::confirmPending,
+            onDismiss = vm::cancelPending,
+        )
+    }
+    BusyOverlay(busy)
 }
+
+@Composable
+private fun navColors() = NavigationBarItemDefaults.colors(
+    selectedIconColor = MaterialTheme.colorScheme.primary,
+    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
 
 @Composable
 internal fun ThinDivider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

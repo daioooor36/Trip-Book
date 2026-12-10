@@ -22,6 +22,12 @@ class Converters {
     fun stringToList(s: String): List<String> = if (s.isEmpty()) emptyList() else s.split("\n")
 
     @TypeConverter
+    fun intListToString(list: List<Int>): String = list.joinToString(",")
+
+    @TypeConverter
+    fun stringToIntList(s: String): List<Int> = if (s.isBlank()) emptyList() else s.split(",").mapNotNull { it.trim().toIntOrNull() }
+
+    @TypeConverter
     fun mapToString(map: Map<String, Double>): String =
         map.entries.joinToString(";") { "${it.key}=${it.value}" }
 
@@ -74,6 +80,28 @@ interface TripDao {
     @Query("DELETE FROM expenses WHERE tripId = :tripId")
     suspend fun clearExpenses(tripId: Long)
 
+    @Update
+    suspend fun updateExpenses(expenses: List<Expense>)
+
+    /** 동행자 삭제: 이후 순번을 한 칸씩 당기고, 나눌 사람 목록에서 뺀다. 결제자로 기록된 지출이 있으면 삭제하지 않는다. */
+    @Transaction
+    suspend fun removeMember(tripId: Long, index: Int): Boolean {
+        val trip = tripOnce(tripId) ?: return false
+        if (index <= 0 || index >= trip.members.size) return false
+        val expenses = expensesOnce(tripId)
+        if (expenses.any { it.paidBy == index || index in it.coPayers }) return false
+        fun shift(i: Int) = if (i > index) i - 1 else i
+        updateExpenses(expenses.map { e ->
+            e.copy(
+                paidBy = shift(e.paidBy),
+                participants = e.participants.filter { it != index }.map(::shift),
+                coPayers = e.coPayers.map(::shift),
+            )
+        })
+        update(trip.copy(members = trip.members.filterIndexed { i, _ -> i != index }))
+        return true
+    }
+
     @Transaction
     suspend fun insertTripWithExpenses(trip: Trip, expenses: List<Expense>): Long {
         val id = insert(trip)
@@ -81,21 +109,49 @@ interface TripDao {
         return id
     }
 
+    /**
+     * 여행 정보 저장. 동행자가 늘어나면, '전원'으로 나눈(참여자 목록이 빈) 기존 지출을 그때의 동행자로 고정해
+     * 나중에 합류한 사람이 과거 지출을 떠안지 않게 한다.
+     */
+    @Transaction
+    suspend fun updateTripKeepingSplits(trip: Trip) {
+        val old = tripOnce(trip.id)
+        if (old != null && trip.members.size > old.members.size) {
+            val everyone = (0 until old.members.size).toList()
+            val frozen = expensesOnce(trip.id).filter { it.shared && it.participants.isEmpty() }
+                .map { it.copy(participants = everyone) }
+            if (frozen.isNotEmpty()) updateExpenses(frozen)
+        }
+        update(trip)
+    }
+
     @Transaction
     suspend fun replaceTrip(trip: Trip, expenses: List<Expense>, replace: Boolean) {
-        update(trip)
+        if (replace) update(trip) else updateTripKeepingSplits(trip)
         if (replace) clearExpenses(trip.id)
         insertAll(expenses.map { it.copy(tripId = trip.id) })
     }
 }
 
-@androidx.room.Database(entities = [Trip::class, Expense::class], version = 1, exportSchema = true)
+/** v1 → v2: 지출별 나눌 사람(participants), 여러 결제자(coPayers), 장소(place), 여행 썸네일(coverImage) */
+val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE expenses ADD COLUMN participants TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE expenses ADD COLUMN coPayers TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE expenses ADD COLUMN place TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE trips ADD COLUMN coverImage TEXT DEFAULT NULL")
+    }
+}
+
+@androidx.room.Database(entities = [Trip::class, Expense::class], version = 2, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "tripbook.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "tripbook.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

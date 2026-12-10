@@ -3,7 +3,6 @@ package io.github.daioooor36.tripbook.domain
 import io.github.daioooor36.tripbook.data.Expense
 import kotlin.math.abs
 import kotlin.math.min
-import kotlin.math.roundToLong
 
 data class CategoryStat(val category: Category, val krw: Long, val ratio: Float, val count: Int)
 
@@ -54,59 +53,105 @@ object Stats {
 }
 
 // ---------- 1/N 정산 ----------
+//
+// 정확성 원칙 (실제 송금 금액이므로 1원도 틀리면 안 된다)
+// 1. 모든 금액은 원 단위 정수(Long). 외화→원화는 Exact.krw(10진수 반올림)로 지출마다 한 번만 바꾼다.
+// 2. 지출 한 건의 결산 원화를 나눌 사람 수로 나누고, 나머지 원은 결제자부터(결제자가 빠져 있으면 순번대로) 1원씩 더 부담한다.
+//    → 지출마다 '부담액 합계 = 지출 금액'이 정확히 성립한다.
+// 3. 사람별 잔액 = 결제한 금액 − 부담액. 모든 사람의 잔액 합은 항상 0.
+// 4. 송금 목록은 잔액에서만 만들고, 각 사람의 (받는 돈 − 보내는 돈) = 잔액이 되는지 verify()로 검산한다.
 
 data class MemberBalance(
     val index: Int,
     val name: String,
-    /** 공동경비 중 이 사람이 결제한 금액 */
+    /** 나눠 내는 지출 중 이 사람이 결제한 금액 */
     val paidShared: Long,
-    /** 공동경비 1/N 부담액 */
+    /** 나눠 내는 지출 중 이 사람의 부담액 */
     val share: Long,
-    /** 공동경비가 아닌 개인 지출 */
+    /** 혼자 부담한 개인 지출 */
     val personal: Long,
 ) {
     /** +면 받을 돈, -면 보낼 돈 */
     val balance: Long get() = paidShared - share
-    /** 이번 여행에서 이 사람이 실제로 쓴 돈 */
+    /** 이번 여행에서 이 사람이 실제로 쓴 돈 (내 몫 + 개인 지출) */
     val totalSpent: Long get() = share + personal
 }
 
 data class Transfer(val from: Int, val to: Int, val amount: Long)
 
 data class Settlement(
+    /** 나눠 내는 지출 합계 */
     val sharedTotal: Long,
-    val perPerson: Long,
+    val sharedCount: Int,
     val members: List<MemberBalance>,
     val transfers: List<Transfer>,
-)
+) {
+    /** 검산: 부담 합계 = 공동 지출 합계, 잔액 합 = 0, 송금 결과가 잔액과 일치 */
+    val verified: Boolean get() = Settler.verify(this)
+}
 
 object Settler {
-    /** 환급 반영 결산액(원화)으로 1/N 정산 */
-    fun settle(members: List<String>, expenses: List<Expense>): Settlement {
-        val n = members.size.coerceAtLeast(1)
-        val shared = expenses.filter { it.shared }
-        val sharedTotal = shared.sumOf { it.netKrw }
-        val paid = LongArray(n)
-        val personal = LongArray(n)
-        for (e in expenses) {
-            val who = e.paidBy.coerceIn(0, n - 1)
-            if (e.shared) paid[who] += e.netKrw else personal[who] += e.netKrw
-        }
-        // 1원 단위 나머지는 앞사람부터 1원씩 더 부담해 합계를 맞춘다
-        val base = Math.floorDiv(sharedTotal, n.toLong())
-        val remainder = (sharedTotal - base * n).toInt()
-        val balances = members.mapIndexed { i, name ->
-            MemberBalance(i, name, paid[i], base + if (i < remainder) 1 else 0, personal[i])
-        }
-        return Settlement(sharedTotal, (sharedTotal.toDouble() / n).roundToLong(), balances, transfers(balances))
+    /** 지출 한 건을 사람별 부담액으로 나눈다. 반환 배열의 합은 정확히 e.netKrw */
+    fun shares(e: Expense, memberCount: Int): LongArray {
+        val n = memberCount.coerceAtLeast(1)
+        val result = LongArray(n)
+        val among = e.splitAmong(n)
+        val payer = e.payersOf(n).first()
+        val total = e.netKrw
+        val k = among.size.toLong()
+        val base = Math.floorDiv(total, k)
+        val remainder = (total - base * k).toInt() // 0 ≤ remainder < k
+        val ordered = if (payer in among) listOf(payer) + among.filter { it != payer } else among
+        ordered.forEachIndexed { i, m -> result[m] = base + if (i < remainder) 1 else 0 }
+        return result
     }
 
-    /** 받을 사람/보낼 사람을 큰 금액부터 짝지어 송금 횟수를 줄인다 */
+    /** 지출 한 건의 결제액을 결제한 사람들에게 나눈다 (여러 명이 나눠 결제한 경우). 합은 정확히 e.netKrw */
+    fun payments(e: Expense, memberCount: Int): LongArray {
+        val n = memberCount.coerceAtLeast(1)
+        val result = LongArray(n)
+        val payers = e.payersOf(n)
+        val total = e.netKrw
+        val k = payers.size.toLong()
+        val base = Math.floorDiv(total, k)
+        val remainder = (total - base * k).toInt()
+        payers.forEachIndexed { i, m -> result[m] = base + if (i < remainder) 1 else 0 }
+        return result
+    }
+
+    /** 특정 사람의 부담액 */
+    fun shareOf(e: Expense, memberCount: Int, member: Int): Long =
+        shares(e, memberCount).getOrElse(member) { 0L }
+
+    fun settle(members: List<String>, expenses: List<Expense>): Settlement {
+        val n = members.size.coerceAtLeast(1)
+        val paid = LongArray(n)
+        val share = LongArray(n)
+        val personal = LongArray(n)
+        var sharedTotal = 0L
+        var sharedCount = 0
+        for (e in expenses) {
+            if (e.isPersonal(n)) {
+                personal[e.payersOf(n).first()] += e.netKrw
+                continue
+            }
+            sharedTotal += e.netKrw
+            sharedCount++
+            val p = payments(e, n)
+            val s = shares(e, n)
+            for (i in 0 until n) { paid[i] += p[i]; share[i] += s[i] }
+        }
+        val names = (0 until n).map { members.getOrElse(it) { "?" } }
+        val balances = names.mapIndexed { i, name -> MemberBalance(i, name, paid[i], share[i], personal[i]) }
+        return Settlement(sharedTotal, sharedCount, balances, transfers(balances))
+    }
+
+    /** 받을 사람/보낼 사람을 큰 금액부터 짝지어 송금 횟수를 줄인다 (같은 금액이면 순번 순, 결과는 항상 같다) */
     private fun transfers(balances: List<MemberBalance>): List<Transfer> {
         val creditors = balances.filter { it.balance > 0 }.map { it.index to it.balance }
-            .sortedByDescending { it.second }.toMutableList()
+            .sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first }).toMutableList()
         val debtors = balances.filter { it.balance < 0 }.map { it.index to -it.balance }
-            .sortedByDescending { it.second }.toMutableList()
+            .sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first }).toMutableList()
         val result = mutableListOf<Transfer>()
         var ci = 0
         var di = 0
@@ -121,5 +166,33 @@ object Settler {
             if (debtors[di].second == 0L) di++
         }
         return result.filter { abs(it.amount) > 0 }
+    }
+
+    fun verify(s: Settlement): Boolean {
+        if (s.members.sumOf { it.share } != s.sharedTotal) return false
+        if (s.members.sumOf { it.paidShared } != s.sharedTotal) return false
+        if (s.members.sumOf { it.balance } != 0L) return false
+        if (s.transfers.any { it.amount <= 0 || it.from == it.to }) return false
+        return s.members.all { m ->
+            val received = s.transfers.filter { it.to == m.index }.sumOf { it.amount }
+            val sent = s.transfers.filter { it.from == m.index }.sumOf { it.amount }
+            received - sent == m.balance
+        }
+    }
+
+    /** 카카오톡 등으로 보낼 정산 결과 텍스트 */
+    fun shareText(tripName: String, s: Settlement): String = buildString {
+        appendLine("[$tripName] 1/N 정산")
+        appendLine("함께 쓴 돈 ${Money.krw(s.sharedTotal)} (${s.sharedCount}건)")
+        appendLine()
+        if (s.transfers.isEmpty()) appendLine("보낼 돈이 없어요")
+        s.transfers.forEach { t ->
+            appendLine("${s.members[t.from].name} → ${s.members[t.to].name}  ${Money.krw(t.amount)}")
+        }
+        appendLine()
+        s.members.forEach { m ->
+            appendLine("${m.name}: 결제 ${Money.krw(m.paidShared)} / 부담 ${Money.krw(m.share)}")
+        }
+        append("- 트립북")
     }
 }

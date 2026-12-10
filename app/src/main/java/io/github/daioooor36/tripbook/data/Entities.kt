@@ -1,14 +1,15 @@
 package io.github.daioooor36.tripbook.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import io.github.daioooor36.tripbook.domain.Category
 import io.github.daioooor36.tripbook.domain.Currencies
+import io.github.daioooor36.tripbook.domain.Exact
 import io.github.daioooor36.tripbook.domain.Payment
 import java.time.LocalDate
-import kotlin.math.roundToLong
 
 @Entity(tableName = "trips")
 data class Trip(
@@ -24,6 +25,8 @@ data class Trip(
     /** 동행자. 0번은 항상 '나' */
     val members: List<String> = listOf("나"),
     val createdAt: Long = System.currentTimeMillis(),
+    /** 여행 썸네일: 앱 내부 저장소(files/covers/)의 파일 이름. DB v2 */
+    @ColumnInfo(defaultValue = "NULL") val coverImage: String? = null,
 ) {
     val mainCurrency: String get() = currencies.firstOrNull { it != "KRW" } ?: "KRW"
 
@@ -68,16 +71,47 @@ data class Expense(
     /** 면세 환급액 (결제 통화 기준) */
     val refund: Double = 0.0,
     val payment: Payment = Payment.CARD,
-    /** 공동경비 여부 (1/N 정산 대상) */
+    /** 여러 사람이 나눠 내는 지출인지. false면 결제한 사람의 개인 지출 */
     val shared: Boolean = false,
     /** 결제한 사람 (Trip.members 인덱스) */
     val paidBy: Int = 0,
     val memo: String = "",
     val sortKey: Long = System.currentTimeMillis(),
+    /**
+     * 나눠 낼 사람 (Trip.members 인덱스). shared=true일 때만 의미가 있고, 비어 있으면 동행자 전원. DB v2
+     */
+    @ColumnInfo(defaultValue = "") val participants: List<Int> = emptyList(),
+    /** 여러 사람이 나눠 결제했을 때 결제한 사람 전원 (비어 있으면 paidBy 한 명). DB v2 */
+    @ColumnInfo(defaultValue = "") val coPayers: List<Int> = emptyList(),
+    /** 장소 (트리플 '장소' 열). DB v2 */
+    @ColumnInfo(defaultValue = "") val place: String = "",
 ) {
     /** 결산액 = 금액 - 환급액 */
     val net: Double get() = amount - refund
-    val krw: Long get() = (amount * rate).roundToLong()
-    val refundKrw: Long get() = (refund * rate).roundToLong()
+    /** 원화 환산액. 부동소수 오차 없이 10진수로 계산해 반올림 */
+    val krw: Long get() = Exact.krw(amount, rate)
+    val refundKrw: Long get() = Exact.krw(refund, rate)
+    /** 정산·결산 기준 원화 = 원화 - 환급 원화 */
     val netKrw: Long get() = krw - refundKrw
+
+    /** 이 지출을 부담하는 사람들(정렬, 중복 없음). 개인 지출이면 결제자 한 명 */
+    fun splitAmong(memberCount: Int): List<Int> {
+        val n = memberCount.coerceAtLeast(1)
+        if (!shared) return payersOf(n)
+        if (participants.isEmpty()) return (0 until n).toList()
+        return participants.filter { it in 0 until n }.distinct().sorted().ifEmpty { payersOf(n) }
+    }
+
+    /** 결제한 사람들(정렬, 중복 없음) */
+    fun payersOf(memberCount: Int): List<Int> {
+        val n = memberCount.coerceAtLeast(1)
+        val list = coPayers.filter { it in 0 until n }.distinct().sorted()
+        return list.ifEmpty { listOf(paidBy.coerceIn(0, n - 1)) }
+    }
+
+    /** 결제한 사람과 부담하는 사람이 같은 한 명인 지출 (정산에 영향 없음) */
+    fun isPersonal(memberCount: Int): Boolean {
+        val among = splitAmong(memberCount)
+        return among.size == 1 && payersOf(memberCount) == among
+    }
 }
