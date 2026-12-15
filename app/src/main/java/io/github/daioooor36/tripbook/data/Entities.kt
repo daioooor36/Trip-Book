@@ -10,7 +10,9 @@ import io.github.daioooor36.tripbook.domain.Currencies
 import io.github.daioooor36.tripbook.domain.Exact
 import io.github.daioooor36.tripbook.domain.Payment
 import java.time.LocalDate
+import kotlinx.serialization.Serializable
 
+@Serializable
 @Entity(tableName = "trips")
 data class Trip(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -46,6 +48,7 @@ data class Trip(
     fun dateOfDay(day: Int): LocalDate? = if (day <= 0) null else start()?.plusDays((day - 1).toLong())
 }
 
+@Serializable
 @Entity(
     tableName = "expenses",
     foreignKeys = [ForeignKey(

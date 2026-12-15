@@ -1,0 +1,135 @@
+package io.github.daioooor36.tripbook
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+class WebLedgerActivity : ComponentActivity() {
+    private lateinit var ledger: WebView
+    private var fileResult: ValueCallback<Array<Uri>>? = null
+    private var csvBody: String? = null
+
+    private val chooseFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        fileResult?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        fileResult = null
+    }
+
+    private val saveCsv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val body = csvBody
+        csvBody = null
+        if (uri == null || body == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(body.encodeToByteArray()) }
+                }.isSuccess
+            }
+            Toast.makeText(this@WebLedgerActivity, if (saved) "CSV를 저장했어요." else "CSV를 저장하지 못했어요.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val home = Uri.parse(BuildConfig.TRIPBOOK_WEB_URL)
+        if (home.scheme != "https" || home.host.isNullOrEmpty()) {
+            finish()
+            return
+        }
+
+        ledger = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val url = request.url
+                    if (url.scheme == "https" && url.host == home.host &&
+                        (url.port == -1 || url.port == 443) && url.userInfo == null) return false
+                    if (request.isForMainFrame && request.hasGesture() && url.scheme == "https") {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                    }
+                    return true
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
+                ): Boolean {
+                    fileResult?.onReceiveValue(null)
+                    fileResult = callback
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values", "application/vnd.ms-excel", "application/octet-stream", "text/plain"))
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                    runCatching { chooseFiles.launch(intent) }.onFailure {
+                        fileResult?.onReceiveValue(null)
+                        fileResult = null
+                    }
+                    return true
+                }
+            }
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(ledger, "TripBookExport", setOf("https://${home.host}")) {
+                _, message, _, isMainFrame, _ ->
+                if (!isMainFrame || csvBody != null) return@addWebMessageListener
+                val text = message.data ?: return@addWebMessageListener
+                if (text.length > 8 * 1024 * 1024) return@addWebMessageListener
+                val export = runCatching { JSONObject(text) }.getOrNull() ?: return@addWebMessageListener
+                val name = export.optString("name").replace(Regex("[/\\\\]"), "_").take(180)
+                val content = export.optString("csv")
+                if (!name.endsWith(".csv") || !content.startsWith("\uFEFF\"일차\",\"항목명\"")) return@addWebMessageListener
+                csvBody = content
+                saveCsv.launch(name)
+            }
+        }
+        setContentView(ledger)
+        ViewCompat.setOnApplyWindowInsetsListener(ledger) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (ledger.canGoBack()) ledger.goBack() else finish()
+            }
+        })
+        if (savedInstanceState == null || ledger.restoreState(savedInstanceState) == null) ledger.loadUrl(home.toString())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::ledger.isInitialized) ledger.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        fileResult?.onReceiveValue(null)
+        if (::ledger.isInitialized) {
+            (ledger.parent as? ViewGroup)?.removeView(ledger)
+            ledger.destroy()
+        }
+        super.onDestroy()
+    }
+}

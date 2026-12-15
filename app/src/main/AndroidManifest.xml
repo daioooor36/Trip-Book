@@ -13,6 +13,8 @@
         android:supportsRtl="true"
         android:resizeableActivity="true"
         android:theme="@style/Theme.TripBook">
+        <activity android:name=".WebLedgerActivity" android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

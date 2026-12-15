@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "트립북 · 여행 가계부",
+  "short_name": "트립북",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f5",
+  "theme_color": "#146351",
+  "lang": "ko"
+}

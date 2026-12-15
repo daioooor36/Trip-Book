@@ -44,12 +44,14 @@ fun isWideLayout(): Boolean = LocalConfiguration.current.screenWidthDp >= 600
 @Composable
 fun TripBookApp() {
     val app = LocalContext.current.applicationContext as TripBookApplication
-    val home: HomeViewModel = viewModel { HomeViewModel(app.repository) }
+    val home: HomeViewModel = viewModel {
+        HomeViewModel(app.repository, app.getSharedPreferences("home", Context.MODE_PRIVATE))
+    }
     var openTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     val wide = isWideLayout()
 
     when (val id = openTripId) {
-        null -> HomeScreen(home, wide, onOpen = { openTripId = it })
+        null -> HomeScreen(home, wide, app.repository, onOpen = { openTripId = it })
         else -> {
             val vm: TripViewModel = viewModel(key = "trip-$id") { TripViewModel(app.repository, id) }
             TripScreen(vm, wide, onBack = { openTripId = null })

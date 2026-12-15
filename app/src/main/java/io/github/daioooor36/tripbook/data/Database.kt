@@ -50,6 +50,29 @@ interface TripDao {
     @Query("SELECT * FROM trips WHERE id = :id")
     suspend fun tripOnce(id: Long): Trip?
 
+    @Query("SELECT * FROM trips ORDER BY id")
+    suspend fun tripsOnce(): List<Trip>
+
+    @Query("SELECT * FROM expenses ORDER BY id")
+    suspend fun allExpensesOnce(): List<Expense>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM trips)")
+    suspend fun hasTrips(): Boolean
+
+    @Insert
+    suspend fun insertTrips(trips: List<Trip>)
+
+    @Transaction
+    suspend fun backupSnapshot(): LedgerBackup =
+        LedgerBackup(trips = tripsOnce(), expenses = allExpensesOnce())
+
+    @Transaction
+    suspend fun restoreBackup(backup: LedgerBackup) {
+        check(!hasTrips()) { "여행이 없는 기기에서만 백업을 복원할 수 있어요." }
+        insertTrips(backup.trips)
+        insertAll(backup.expenses)
+    }
+
     @Insert
     suspend fun insert(trip: Trip): Long
 

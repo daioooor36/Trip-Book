@@ -1,10 +1,26 @@
 import java.util.Properties
+import java.net.URI
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
+}
+
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
+val tripbookWebUrl = providers.gradleProperty("tripbookWebUrl").orElse("").get()
+if (tripbookWebUrl.isNotEmpty()) {
+    val url = URI(tripbookWebUrl)
+    require(url.scheme == "https" && url.host != null && url.userInfo == null &&
+        (url.port == -1 || url.port == 443) && url.query == null && url.fragment == null &&
+        url.path in listOf("", "/")) {
+        "tripbookWebUrl must be the HTTPS origin hosting the TripBook web app."
+    }
 }
 
 // 릴리스 서명: keystore.properties(로컬) 또는 환경변수(CI)가 있으면 사용, 없으면 디버그 키로 서명
@@ -23,8 +39,9 @@ android {
         applicationId = "io.github.daioooor36.tripbook"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+        buildConfigField("String", "TRIPBOOK_WEB_URL", "\"$tripbookWebUrl\"")
     }
 
     signingConfigs {
@@ -53,7 +70,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 ksp {
@@ -61,9 +81,17 @@ ksp {
 }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:33.16.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.fragment:fragment:1.8.5")
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

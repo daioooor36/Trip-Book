@@ -1,5 +1,6 @@
 package io.github.daioooor36.tripbook.ui.home
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -58,10 +61,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.daioooor36.tripbook.BuildConfig
+import io.github.daioooor36.tripbook.WebLedgerActivity
 import io.github.daioooor36.tripbook.data.CoverStore
+import io.github.daioooor36.tripbook.data.Repository
 import io.github.daioooor36.tripbook.data.Trip
 import io.github.daioooor36.tripbook.domain.Money
 import io.github.daioooor36.tripbook.ui.BusyOverlay
+import io.github.daioooor36.tripbook.ui.CloudBackupDialog
 import io.github.daioooor36.tripbook.ui.HomeViewModel
 import io.github.daioooor36.tripbook.ui.IMPORT_MIME_TYPES
 import io.github.daioooor36.tripbook.ui.TripCard
@@ -72,6 +79,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileOpen
@@ -84,7 +93,7 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: HomeViewModel, wide: Boolean, onOpen: (Long) -> Unit) {
+fun HomeScreen(vm: HomeViewModel, wide: Boolean, repository: Repository, onOpen: (Long) -> Unit) {
     val context = LocalContext.current
     val trips by vm.trips.collectAsState()
     val message by vm.message.collectAsState()
@@ -95,6 +104,8 @@ fun HomeScreen(vm: HomeViewModel, wide: Boolean, onOpen: (Long) -> Unit) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Trip?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var reordering by rememberSaveable { mutableStateOf(false) }
+    var backupOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); vm.consumeMessage() }
@@ -126,6 +137,8 @@ fun HomeScreen(vm: HomeViewModel, wide: Boolean, onOpen: (Long) -> Unit) {
                 HomeHeader(
                     list.orEmpty(), menu = menu, onMenu = { menu = it },
                     onImport = { menu = false; launchImport() },
+                    onReorder = { menu = false; reordering = true },
+                    onBackup = { menu = false; backupOpen = true },
                 )
             }
             when {
@@ -151,6 +164,14 @@ fun HomeScreen(vm: HomeViewModel, wide: Boolean, onOpen: (Long) -> Unit) {
         BusyOverlay(busy)
     }
 
+    if (backupOpen) CloudBackupDialog(repository, hasTrips = !trips.isNullOrEmpty(), onDismiss = { backupOpen = false })
+    trips?.takeIf { reordering }?.let { list ->
+        TripOrderDialog(
+            trips = list,
+            onDismiss = { reordering = false },
+            onSave = { ids -> vm.saveTripOrder(ids); reordering = false },
+        )
+    }
     if (creating || editing != null) {
         TripEditDialog(
             initial = editing,
@@ -215,13 +236,38 @@ private fun EmptyHome(modifier: Modifier, onCreate: () -> Unit, onImport: () -> 
 }
 
 @Composable
-private fun HomeHeader(list: List<TripCard>, menu: Boolean, onMenu: (Boolean) -> Unit, onImport: () -> Unit) {
+private fun HomeHeader(
+    list: List<TripCard>,
+    menu: Boolean,
+    onMenu: (Boolean) -> Unit,
+    onImport: () -> Unit,
+    onReorder: () -> Unit,
+    onBackup: () -> Unit,
+) {
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 0.dp, top = 12.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("트립북", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
             Box {
                 IconButton(onClick = { onMenu(true) }) { Icon(Icons.Rounded.MoreVert, "메뉴") }
                 DropdownMenu(expanded = menu, onDismissRequest = { onMenu(false) }) {
+                    if (BuildConfig.TRIPBOOK_WEB_URL.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("웹 가계부 열기") },
+                            onClick = {
+                                onMenu(false)
+                                context.startActivity(Intent(context, WebLedgerActivity::class.java))
+                            },
+                        )
+                    }
+                    DropdownMenuItem(text = { Text("클라우드 백업") }, onClick = onBackup)
+                    if (list.size > 1) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) },
+                            text = { Text("여행 순서 조정") },
+                            onClick = onReorder,
+                        )
+                    }
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.FileOpen, null) },
                         text = { Text("CSV·엑셀로 여행 가져오기") },
@@ -240,6 +286,46 @@ private fun HomeHeader(list: List<TripCard>, menu: Boolean, onMenu: (Boolean) ->
         }
         Spacer(Modifier.height(10.dp))
     }
+}
+
+@Composable
+private fun TripOrderDialog(
+    trips: List<TripCard>,
+    onDismiss: () -> Unit,
+    onSave: (List<Long>) -> Unit,
+) {
+    val tripsById = trips.associateBy { it.trip.id }
+    var draft by rememberSaveable { mutableStateOf(ArrayList(tripsById.keys)) }
+    val ids = draft.filter { it in tripsById } + tripsById.keys.filterNot { it in draft }
+
+    fun move(from: Int, to: Int) {
+        draft = ArrayList(ids).apply {
+            add(to, removeAt(from))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("여행 순서 조정") },
+        text = {
+            LazyColumn {
+                itemsIndexed(ids, key = { _, id -> id }) { index, id ->
+                    val name = tripsById.getValue(id).trip.name
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { move(index, index - 1) }, enabled = index > 0) {
+                            Icon(Icons.Rounded.ArrowUpward, "$name 위로 이동")
+                        }
+                        IconButton(onClick = { move(index, index + 1) }, enabled = index < ids.lastIndex) {
+                            Icon(Icons.Rounded.ArrowDownward, "$name 아래로 이동")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(ids) }) { Text("저장") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
 }
 
 @Composable

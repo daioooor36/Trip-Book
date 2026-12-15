@@ -1,0 +1,16 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.55 system-ui, sans-serif;
+  color: #191f28;
+  background: #f2f4f6;
+}
+body { margin: 0; }
+main { max-width: 42rem; margin: auto; padding: 2rem 1rem; }
+header p { color: #136d60; font-weight: 700; margin: 0; }
+h1 { margin: .35rem 0 1.5rem; overflow-wrap: anywhere; }
+section { margin: 1rem 0; padding: 1.25rem; border-radius: 1.25rem; background: white; }
+h2 { margin: 0 0 .6rem; font-size: 1.25rem; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { padding: .75rem 0; border-top: 1px solid #e6ebee; overflow-wrap: anywhere; }
+li small { display: block; color: #53616f; }
+#total { font-variant-numeric: tabular-nums; font-weight: 700; }

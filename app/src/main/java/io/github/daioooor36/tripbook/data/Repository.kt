@@ -16,6 +16,8 @@ class Repository(private val dao: TripDao) {
     fun expenses(tripId: Long) = dao.expenses(tripId)
 
     suspend fun tripOnce(id: Long) = dao.tripOnce(id)
+    suspend fun backupSnapshot() = dao.backupSnapshot()
+    suspend fun restoreBackup(backup: LedgerBackup) = dao.restoreBackup(backup)
     suspend fun createTrip(trip: Trip): Long = dao.insert(trip)
     suspend fun updateTrip(trip: Trip) = dao.updateTripKeepingSplits(trip)
     suspend fun deleteTrip(trip: Trip) = dao.delete(trip)

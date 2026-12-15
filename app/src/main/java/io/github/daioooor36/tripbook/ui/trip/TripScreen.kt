@@ -75,6 +75,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.daioooor36.tripbook.ui.TripViewModel
 import io.github.daioooor36.tripbook.ui.BusyOverlay
 import io.github.daioooor36.tripbook.ui.IMPORT_MIME_TYPES
+import io.github.daioooor36.tripbook.ui.TripShareDialog
 import io.github.daioooor36.tripbook.ui.readDocument
 import io.github.daioooor36.tripbook.ui.writeText
 
@@ -101,6 +102,7 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
     var categoryFilter by rememberSaveable { mutableStateOf<Category?>(null) }
     var editTrip by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var sharing by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.consumeMessage() } }
 
@@ -118,6 +120,8 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
 
     val s = state ?: return
     val trip = s.trip
+
+    if (sharing) TripShareDialog(s, onDismiss = { sharing = false })
 
     // ----- 접힌 화면: 입력 폼은 전체 화면 -----
     if (!wide && draft != null) {
@@ -146,6 +150,10 @@ fun TripScreen(vm: TripViewModel, wide: Boolean, onBack: () -> Unit) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "메뉴") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("읽기 전용 초대 링크") },
+                                onClick = { menu = false; sharing = true },
+                            )
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Rounded.FileDownload, null) },
                                 text = { Text("CSV로 내보내기") }, onClick = { menu = false; exportLauncher.launch("${trip.name}.csv") },

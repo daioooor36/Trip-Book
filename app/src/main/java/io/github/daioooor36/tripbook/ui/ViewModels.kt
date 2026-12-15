@@ -1,5 +1,6 @@
 package io.github.daioooor36.tripbook.ui
 
+import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.daioooor36.tripbook.data.Expense
@@ -54,11 +55,26 @@ private fun Throwable.userMessage(): String = when (this) {
     else -> message ?: javaClass.simpleName
 }
 
-class HomeViewModel(private val repo: Repository) : ViewModel() {
-    val trips: StateFlow<List<TripCard>?> = combine(repo.trips, repo.allExpenses) { trips, expenses ->
+class HomeViewModel(
+    private val repo: Repository,
+    private val homePreferences: SharedPreferences,
+) : ViewModel() {
+    private val tripOrder = MutableStateFlow(
+        homePreferences.getString("trip_order", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+    )
+
+    val trips: StateFlow<List<TripCard>?> = combine(repo.trips, repo.allExpenses, tripOrder) { trips, expenses, order ->
         val byTrip = expenses.groupBy { it.tripId }
-        trips.map { t -> byTrip[t.id].orEmpty().let { TripCard(t, it.sumOf { e -> e.krw }, it.size) } }
+        val positions = order.withIndex().associate { it.value to it.index }
+        // 새 여행은 기존 날짜 정렬을 유지하면서 수동으로 정렬한 여행보다 앞에 놓는다.
+        trips.sortedBy { positions[it.id] ?: -1 }
+            .map { t -> byTrip[t.id].orEmpty().let { TripCard(t, it.sumOf { e -> e.krw }, it.size) } }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun saveTripOrder(ids: List<Long>) {
+        homePreferences.edit().putString("trip_order", ids.joinToString(",")).apply()
+        tripOrder.value = ids
+    }
 
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
@@ -74,6 +90,7 @@ class HomeViewModel(private val repo: Repository) : ViewModel() {
 
     fun deleteTrip(trip: Trip, deleteCover: (String?) -> Unit) = viewModelScope.launch {
         repo.deleteTrip(trip)
+        if (trip.id in tripOrder.value) saveTripOrder(tripOrder.value - trip.id)
         withContext(Dispatchers.IO) { deleteCover(trip.coverImage) }
     }
 

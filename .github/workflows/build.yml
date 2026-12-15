@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      google_services_base64:
+        description: "Android Firebase 설정 (Base64)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -23,6 +28,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Restore Firebase app config
+        env:
+          GOOGLE_SERVICES_BASE64: ${{ inputs.google_services_base64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_BASE64" | base64 -d > app/google-services.json
+          fi
+
       # 저장소 Secrets에 키스토어가 있으면 릴리스 APK를 같은 키로 서명 (휴대폰에 덮어쓰기 설치 가능)
       - name: Decode signing key
         env:
@@ -37,11 +50,17 @@ jobs:
           TRIPBOOK_KEYSTORE_PASSWORD: ${{ secrets.TRIPBOOK_KEYSTORE_PASSWORD }}
           TRIPBOOK_KEY_ALIAS: ${{ secrets.TRIPBOOK_KEY_ALIAS }}
           TRIPBOOK_KEY_PASSWORD: ${{ secrets.TRIPBOOK_KEY_PASSWORD }}
-        run: ./gradlew testDebugUnitTest assembleRelease
+        run: ./gradlew -PtripbookWebUrl=https://tripbook-6f583.web.app/ testDebugUnitTest assembleRelease
+
+      - name: Verify update signature
+        run: |
+          cert=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk |
+            sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$cert" = "73724e62af4dcb2c61988577160ff2abc9e7747f2bc7e80a5b007e39445a2e26"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TripBook-apk
+          name: TripBook-1.2.0-apk
           path: app/build/outputs/apk/release/app-release.apk
 
       - name: Publish release
