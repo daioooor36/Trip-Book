@@ -84,9 +84,10 @@ class WebLedgerActivity : ComponentActivity() {
                 ): Boolean {
                     fileResult?.onReceiveValue(null)
                     fileResult = callback
+                    val image = params.acceptTypes.any { it.startsWith("image/") }
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*")
-                        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values", "application/vnd.ms-excel", "application/octet-stream", "text/plain"))
+                        .setType(if (image) "image/*" else "*/*")
+                    if (!image) intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/csv", "text/comma-separated-values", "application/vnd.ms-excel", "application/octet-stream", "text/plain"))
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
                     runCatching { chooseFiles.launch(intent) }.onFailure {
                         fileResult?.onReceiveValue(null)
@@ -108,6 +109,10 @@ class WebLedgerActivity : ComponentActivity() {
                 if (!name.endsWith(".csv") || !content.startsWith("\uFEFF\"일차\",\"항목명\"")) return@addWebMessageListener
                 csvBody = content
                 saveCsv.launch(name)
+            }
+            WebViewCompat.addWebMessageListener(ledger, "TripBookOpenNative", setOf("https://${home.host}")) {
+                _, message, _, isMainFrame, _ ->
+                if (isMainFrame && message.data == "open") runOnUiThread { finish() }
             }
         }
         // WebView의 padding은 웹 콘텐츠가 상태바 뒤에 그려지는 것을 막지 못한다.
@@ -131,7 +136,9 @@ class WebLedgerActivity : ComponentActivity() {
         ViewCompat.requestApplyInsets(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (ledger.canGoBack()) ledger.goBack() else finish()
+                ledger.evaluateJavascript("window.TripBookHandleBack?.() === true") { handled ->
+                    if (handled != "true") finishAffinity()
+                }
             }
         })
         if (savedInstanceState == null || ledger.restoreState(savedInstanceState) == null) ledger.loadUrl(home.toString())

@@ -1,6 +1,9 @@
 const open = new Promise((resolve, reject) => {
-  const request = indexedDB.open("tripbook", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("ledger");
+  const request = indexedDB.open("tripbook", 2);
+  request.onupgradeneeded = () => {
+    if (!request.result.objectStoreNames.contains("ledger")) request.result.createObjectStore("ledger");
+    if (!request.result.objectStoreNames.contains("covers")) request.result.createObjectStore("covers");
+  };
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
@@ -36,5 +39,28 @@ export async function write(next, previous) {
     };
     transaction.oncomplete = () => resolve(value);
     transaction.onabort = () => reject(new Error(changed ? "다른 창에서 가계부가 바뀌었어요. 화면을 새로 열고 다시 시도해 주세요." : "기기에 가계부를 저장하지 못했어요."));
+  });
+}
+
+export async function readCovers() {
+  const db = await open;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("covers");
+    const store = tx.objectStore("covers");
+    const keys = store.getAllKeys();
+    const values = store.getAll();
+    tx.oncomplete = () => resolve(new Map(keys.result.map((key, i) => [key, values.result[i]])));
+    tx.onabort = tx.onerror = () => reject(tx.error || new Error("여행 사진을 읽지 못했어요."));
+  });
+}
+
+export async function writeCover(id, value) {
+  const db = await open;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("covers", "readwrite");
+    if (value) tx.objectStore("covers").put(value, id);
+    else tx.objectStore("covers").delete(id);
+    tx.oncomplete = resolve;
+    tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }

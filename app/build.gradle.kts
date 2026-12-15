@@ -39,8 +39,8 @@ android {
         applicationId = "io.github.daioooor36.tripbook"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.2.2"
         buildConfigField("String", "TRIPBOOK_WEB_URL", "\"$tripbookWebUrl\"")
     }
 
