@@ -6,11 +6,6 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      google_services_base64:
-        description: "Android Firebase 설정 (Base64)"
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -30,11 +25,13 @@ jobs:
 
       - name: Restore Firebase app config
         env:
-          GOOGLE_SERVICES_BASE64: ${{ inputs.google_services_base64 }}
+          GOOGLE_SERVICES_BASE64: ${{ secrets.TRIPBOOK_GOOGLE_SERVICES_BASE64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_BASE64" | base64 -d > app/google-services.json
+          if [ -z "$GOOGLE_SERVICES_BASE64" ]; then
+            echo "TRIPBOOK_GOOGLE_SERVICES_BASE64 Secret이 필요합니다." >&2
+            exit 1
           fi
+          printf '%s' "$GOOGLE_SERVICES_BASE64" | base64 -d > app/google-services.json
 
       # 저장소 Secrets에 키스토어가 있으면 릴리스 APK를 같은 키로 서명 (휴대폰에 덮어쓰기 설치 가능)
       - name: Decode signing key
