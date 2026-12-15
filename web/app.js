@@ -496,12 +496,13 @@ function editExpense(trip, expense, day = 1) {
     section('언제', '<div class="day-choices">' + Array.from({length: days + 1}, (_, d) => chip('day', d, dayLabel(d) + (d === 0 ? '<small>출발 전</small>' : trip.startDate != null ? '<small>' + dateInput(trip.startDate + d - 1).slice(5).replace('-', '.') + '</small>' : ''), d === state.day)).join('') + '</div>') +
     section('결제수단', '<div class="payment-choices">' + Object.entries(payments).map(([id, name]) => chip('payment', id, name, id === state.payment)).join('') + '</div>') +
     section('함께한 사람', '<div class="people-head"><span>결제한 사람 · 함께 쓴 사람</span><button type="button" id="all-split">' + (state.split.length === all.length ? '결제자만' : '전원 함께') + '</button></div><div class="people-list">' + peopleRows() + '</div><button type="button" class="text-action" id="add-expense-member">+ 동행자 추가</button><p class="people-hint">한 사람만 결제하고 함께 썼다면 1/N 정산에 반영돼요.</p>') +
-    '<details class="expense-more"' + (state.more ? ' open' : '') + '><summary>장소 · 면세 환급 · 메모</summary><label>장소<input name="place" value="' + escape(expense?.place) + '"></label><label>면세 환급액<input name="refund" type="number" min="0" step="any" value="' + escape(expense?.refund ?? 0) + '"></label><label>메모<textarea name="memo" rows="2">' + escape(expense?.memo) + '</textarea></label></details><p class="form-status" role="status"></p></div>' +
+    '<details class="expense-more"' + (state.more ? ' open' : '') + '><summary>장소 · 면세 환급 · 메모</summary><label>장소<input name="place" value="' + escape(expense?.place) + '"></label><div class="refund-panel"><strong>면세 환급 (택스리펀)</strong><label>환급받은 금액<input name="refund" type="number" min="0" step="any" value="' + escape(expense?.refund ?? 0) + '"></label><details class="refund-calc"><summary>세율로 계산</summary><div class="form-pair"><label>세율 %<input id="tax-rate" type="number" min="0" step="any" value="' + escape(localStorage.getItem('refund.tax.' + state.code) || (state.code === 'JPY' ? '10' : '20')) + '"></label><label>환급 수수료율 %<input id="tax-fee" type="number" min="0" step="any" value="' + escape(localStorage.getItem('refund.fee') || '0') + '"></label></div><label class="tax-included"><input id="tax-included" type="checkbox"' + (localStorage.getItem('refund.included') !== 'false' ? ' checked' : '') + '> 가격에 세금 포함</label><p id="tax-result"></p><button type="button" id="apply-refund" class="secondary">환급액에 넣기</button></details></div><label>메모<textarea name="memo" rows="2">' + escape(expense?.memo) + '</textarea></label></details><p class="form-status" role="status"></p></div>' +
     '<footer class="expense-footer"><div class="keypad"' + (state.keypad ? '' : ' hidden') + '>' + ['1','2','3','⌫','4','5','6','AC','7','8','9','완료','00','0','.'].map(key => '<button type="button" data-key="' + key + '">' + key + '</button>').join('') + '</div><div class="expense-actions"' + (state.keypad ? ' hidden' : '') + '>' + (expense ? '' : '<button type="button" class="ghost" id="save-more">저장 후 계속</button>') + '<button type="submit">' + (expense ? '수정 완료' : '저장') + '</button></div></footer>';
   const update = () => {
     form.querySelector('.amount-display').textContent = (state.refundKind ? '−' : '') + (currencySymbols[state.code] || state.code) + ' ' + (state.amount ? currencyFormat.format(Number(state.amount)) : '0');
     form.querySelector('.amount-krw').textContent = state.code === 'KRW' ? '' : '≈ ' + won(Math.round(Number(state.amount || 0) * Number(state.rate) / unit(state.code)));
     form.querySelector('.rate-chip').hidden = state.code === 'KRW';
+    form.querySelector('.refund-panel').hidden = state.refundKind;
     form.querySelector('.keypad').hidden = !state.keypad;
     form.querySelector('.expense-actions').hidden = state.keypad;
     form.querySelectorAll('[data-choice]').forEach(button => {
@@ -551,10 +552,41 @@ function editExpense(trip, expense, day = 1) {
     form.querySelector('#all-split').textContent = state.split.length === all.length ? '결제자만' : '전원 함께';
   };
   form.querySelector('#add-expense-member').onclick = () => { dialog.close(); editTrip(trip); toast('동행자를 추가한 뒤 지출을 다시 입력해 주세요.'); };
+  const taxEstimate = () => {
+    const amount = Number(state.amount);
+    const taxRate = Number(form.querySelector('#tax-rate').value);
+    const feeRate = Number(form.querySelector('#tax-fee').value);
+    if (!amount || taxRate < 0 || feeRate < 0 || !Number.isFinite(taxRate) || !Number.isFinite(feeRate)) return null;
+    const precision = ['KRW', 'JPY', 'VND', 'IDR'].includes(state.code) ? 1 : 100;
+    const tax = Math.floor((form.querySelector('#tax-included').checked ? amount * taxRate / (100 + taxRate) : amount * taxRate / 100) * precision) / precision;
+    const fee = Math.ceil(amount * feeRate / 100 * precision) / precision;
+    return { tax, fee, refund: Math.max(0, Math.round((tax - fee) * precision) / precision) };
+  };
+  const paintTax = () => {
+    const estimate = taxEstimate();
+    form.querySelector('#tax-result').textContent = estimate ? '세금 ' + currencyFormat.format(estimate.tax) + ' − 수수료 ' + currencyFormat.format(estimate.fee) + ' = 예상 환급 ' + currencyFormat.format(estimate.refund) + ' ' + state.code : '금액과 세율을 입력해 주세요.';
+  };
+  for (const selector of ['#tax-rate', '#tax-fee', '#tax-included']) form.querySelector(selector).addEventListener('input', paintTax);
+  form.querySelector('#apply-refund').onclick = () => {
+    const estimate = taxEstimate();
+    if (!estimate) return;
+    form.elements.refund.value = estimate.refund;
+    localStorage.setItem('refund.tax.' + state.code, form.querySelector('#tax-rate').value);
+    localStorage.setItem('refund.fee', form.querySelector('#tax-fee').value);
+    localStorage.setItem('refund.included', String(form.querySelector('#tax-included').checked));
+    toast('예상 환급액을 입력했어요.');
+  };
+  form.querySelector('[name="currency"]').addEventListener('change', () => {
+    form.querySelector('#tax-rate').value = localStorage.getItem('refund.tax.' + state.code) || (state.code === 'JPY' ? '10' : '20');
+    paintTax();
+  });
+  form.querySelector('#open-keypad').addEventListener('click', paintTax);
+  form.querySelectorAll('[data-key]').forEach(button => button.addEventListener('click', paintTax));
+  paintTax();
   const persist = async keepOpen => {
     const amount = Number(state.amount) * (state.refundKind ? -1 : 1);
     const rate = state.code === 'KRW' ? 1 : Number(form.elements.rate.value) / unit(state.code);
-    const refund = Number(form.elements.refund.value);
+    const refund = state.refundKind ? 0 : Number(form.elements.refund.value);
     if (!state.amount || !Number.isFinite(amount) || amount === 0 || !Number.isFinite(rate) || rate <= 0 || !Number.isFinite(refund) || refund < 0 || refund > Math.abs(amount) || !state.payers.length || !state.split.length) throw new Error('금액, 환율, 결제자와 함께한 사람을 확인해 주세요.');
     const shared = state.payers.length !== 1 || state.split.length !== 1 || state.payers[0] !== state.split[0];
     const saved = { id: expense?.id ?? newId(), tripId: trip.id, sortKey: expense?.sortKey ?? Date.now(), category: state.category, day: state.day, payment: state.payment,

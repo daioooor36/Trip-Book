@@ -293,3 +293,10 @@ dialog[data-mode="expense"] { width: min(calc(100% - 24px), 680px); max-height: 
 .trip-status { position: absolute; top: 17px; left: 18px; z-index: 1; }
 .trip-status span { font-weight: 750; }
 .filters button.selected { color: white; background: var(--ink); border-color: var(--ink); }
+.refund-panel { display: grid; gap: 8px; margin: 10px 0; padding: 14px; background: var(--bg); border-radius: 20px; }
+.refund-panel strong { font-size: .9rem; }
+.refund-calc summary { color: var(--green); }
+.refund-calc .form-pair { margin: 8px 0; }
+.refund-calc .tax-included { display: flex; align-items: center; gap: 8px; }
+.tax-included input { width: 20px; height: 20px; min-height: 20px; accent-color: var(--green); }
+#tax-result { padding: 10px; border-radius: 12px; background: white; color: var(--ink); font-size: .82rem; }
