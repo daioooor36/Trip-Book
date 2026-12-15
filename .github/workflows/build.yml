@@ -25,13 +25,13 @@ jobs:
 
       - name: Restore Firebase app config
         env:
-          GOOGLE_SERVICES_BASE64: ${{ secrets.TRIPBOOK_GOOGLE_SERVICES_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.TRIPBOOK_GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -z "$GOOGLE_SERVICES_BASE64" ]; then
-            echo "TRIPBOOK_GOOGLE_SERVICES_BASE64 Secret이 필요합니다." >&2
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "TRIPBOOK_GOOGLE_SERVICES_JSON Secret이 필요합니다." >&2
             exit 1
           fi
-          printf '%s' "$GOOGLE_SERVICES_BASE64" | base64 -d > app/google-services.json
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
 
       # 저장소 Secrets에 키스토어가 있으면 릴리스 APK를 같은 키로 서명 (휴대폰에 덮어쓰기 설치 가능)
       - name: Decode signing key
