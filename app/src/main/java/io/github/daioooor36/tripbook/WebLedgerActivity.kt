@@ -1,9 +1,11 @@
 package io.github.daioooor36.tripbook
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -12,9 +14,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
@@ -50,6 +54,7 @@ class WebLedgerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val home = Uri.parse(BuildConfig.TRIPBOOK_WEB_URL)
         if (home.scheme != "https" || home.host.isNullOrEmpty()) {
             finish()
@@ -105,12 +110,25 @@ class WebLedgerActivity : ComponentActivity() {
                 saveCsv.launch(name)
             }
         }
-        setContentView(ledger)
-        ViewCompat.setOnApplyWindowInsetsListener(ledger) { view, insets ->
+        // WebView의 padding은 웹 콘텐츠가 상태바 뒤에 그려지는 것을 막지 못한다.
+        // 루트의 실제 레이아웃 영역을 시스템 바와 컷아웃 안쪽으로 제한한다.
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(242, 244, 246))
+            addView(ledger, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ))
+        }
+        setContentView(root)
+        WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = true
+        WindowCompat.getInsetsController(window, root).isAppearanceLightNavigationBars = true
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(safe.left, safe.top, safe.right, maxOf(safe.bottom, keyboard.bottom))
             insets
         }
+        ViewCompat.requestApplyInsets(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (ledger.canGoBack()) ledger.goBack() else finish()
