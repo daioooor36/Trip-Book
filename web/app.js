@@ -100,16 +100,35 @@ const coverColors = [
   ["#14b8a6", "#0e7490"], ["#f59e42", "#e5534b"], ["#6366f1", "#8b5cf6"],
   ["#22c55e", "#0ea5e9"], ["#ec4899", "#f97316"], ["#64748b", "#334155"],
 ];
-const categoryEmoji = { FLIGHT: "✈️", STAY: "🏨", TRANSPORT: "🚕", FOOD: "🍽️", SHOPPING: "🛍️", TOUR: "🎟️", ETC: "🧾" };
-const tabs = [["ledger", "▤", "가계부"], ["stats", "◕", "통계"], ["settle", "↔", "1/N 정산"], ["calc", "⇄", "환율"]];
+const categoryEmoji = { FLIGHT: "✈️", STAY: "🏨", TRANSPORT: "🚃", FOOD: "🍜", SHOPPING: "🛍️", TOUR: "🎡", ETC: "💬" };
+const categoryColors = { FLIGHT: "#5b8def", STAY: "#9b7bea", TRANSPORT: "#3bb3c3", FOOD: "#f59e42", SHOPPING: "#ef6a8a", TOUR: "#56c271", ETC: "#9aa3ad" };
+const iconPaths = {
+  flight: "M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z",
+  ledger: "M19 2H5a2 2 0 0 0-2 2v18l4-2 4 2 4-2 4 2 2-1V4a2 2 0 0 0-2-2zm-2 14H7v-2h10zm0-4H7v-2h10zm0-4H7V6h10z",
+  stats: "M11 2v10l8.66 5A10 10 0 0 0 11 2zm-2 2a10 10 0 1 0 11 15.1L9 13z",
+  settle: "M16 17l-3.5-3.5-1.5 1.5L7.5 11.5a3 3 0 0 0-4.2 4.2l3.5 3.5a3 3 0 0 0 4.2 0l1.5-1.5 1.5 1.5a3 3 0 0 0 4.2 0l3.5-3.5a3 3 0 0 0-4.2-4.2L16 13l-3.5-3.5 1.5-1.5a3 3 0 0 0-4.2-4.2L6.3 7.3a3 3 0 0 0 0 4.2L9.8 15l1.5-1.5z",
+  calc: "M16 3l4 4-4 4V8H4V6h12zM8 21l-4-4 4-4v3h12v2H8z",
+  tune: "M3 7h10v2H3zm14-3h2v2h2v2h-2v2h-2V8h-2V6h2zM3 15h4v2H3zm8-3h2v2h8v2h-8v2h-2v-2H9v-2h2z",
+  add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z",
+  back: "M20 11H7.8l5.6-5.6L12 4 4 12l8 8 1.4-1.4L7.8 13H20z",
+  trash: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6zm13-15h-3.5l-1-1h-5l-1 1H5v2h14z",
+};
+const svgIcon = (name, className = "") => '<svg class="' + className + '" viewBox="0 0 24 24" aria-hidden="true"><path d="' + iconPaths[name] + '"></path></svg>';
+const tabs = [["ledger", "ledger", "가계부"], ["stats", "stats", "통계"], ["settle", "settle", "1/N 정산"], ["calc", "calc", "환율"]];
 
 function coverStyle(trip) {
   let hash = 0;
-  for (const char of trip.name) hash = (Math.imul(hash, 31) + char.codePointAt(0)) | 0;
+  for (let i = 0; i < trip.name.length; i++) hash = (Math.imul(hash, 31) + trip.name.charCodeAt(i)) | 0;
   const photo = covers.get(trip.id);
   if (photo) return 'style="background:url(' + photo + ') center / cover"';
-  const colors = coverColors[Math.abs(hash) % coverColors.length];
-  return 'style="background:linear-gradient(125deg,' + colors.join(",") + ')"';
+  const colors = coverColors[((hash % coverColors.length) + coverColors.length) % coverColors.length];
+  return 'style="background:linear-gradient(135deg,' + colors.join(",") + ')"';
+}
+
+function localMoney(amount, code) {
+  if (code === 'KRW') return won(amount);
+  const absolute = currencyFormat.format(Math.abs(amount));
+  return (amount < 0 ? '−' : '') + (currencySymbols[code] || code + ' ') + absolute;
 }
 
 function period(trip) {
@@ -127,7 +146,7 @@ function tripStatus(trip) {
   if (trip.startDate == null) return '';
   const today = Math.floor((Date.now() + new Date().getTimezoneOffset() * -60000) / 86400000);
   if (today < trip.startDate) return 'D-' + (trip.startDate - today);
-  if (today <= (trip.endDate ?? trip.startDate)) return '여행 중 ' + (today - trip.startDate + 1) + '일차';
+  if (today <= (trip.endDate ?? trip.startDate)) return '여행 중 · ' + (today - trip.startDate + 1) + '일차';
   return '';
 }
 
@@ -164,98 +183,134 @@ function ledgerView(trip, expenses) {
   };
   const visible = expenses.filter(e => (!categoryFilter || e.category === categoryFilter) && (!myOnly || myShare(e) !== 0));
   const days = unique(visible.map(e => e.day));
-  let html = '<section class="ledger-list"><div class="cover-hero" ' + coverStyle(trip) + '><div class="cover-shade"><p>' + escape(period(trip)) + '</p><div class="hero-spacer"></div><small>' + (myOnly ? '나가 쓴 돈' : '총 지출') + '</small><strong>' + won(myOnly ? expenses.reduce((sum, e) => sum + myShare(e), 0) : gross) + '</strong>' +
+  const foreign = unique(expenses.map(e => e.currency));
+  let html = '<section class="ledger-list"><div class="cover-hero" ' + coverStyle(trip) + '>' + svgIcon('flight', 'cover-plane') + '<div class="cover-shade"><p>' + escape(period(trip)) + '</p><div class="hero-spacer"></div><small>' + (myOnly ? escape(trip.members[0]) + '(나)가 쓴 돈' : '총 지출') + '</small><strong>' + won(myOnly ? expenses.reduce((sum, e) => sum + myShare(e), 0) : gross) + '</strong>' +
     (refunds && !myOnly ? '<p>면세 환급 −' + won(refunds) + ' → 결산 ' + won(total(expenses)) + '</p>' : '') +
-    '<div class="glass-chips"><span>👥 ' + trip.members.length + '명</span>' +
-    unique(expenses.map(e => e.currency)).filter(c => c !== 'KRW').map(c => '<span>' + escape(c) + '</span>').join('') + '</div></div></div>';
-  html += '<div class="filters">' + action('my-only', '내 비용만', 'class="' + (myOnly ? 'selected' : '') + '" aria-pressed="' + myOnly + '"') + action('filter', '전체', 'data-filter="" class="' + (!categoryFilter ? 'selected' : '') + '"') +
+    ((trip.members.length > 1 || foreign.some(code => code !== 'KRW')) && !myOnly ? '<div class="glass-chips">' +
+      (trip.members.length > 1 ? '<span class="strong">👥 ' + trip.members.length + '명</span>' : '') +
+      foreign.map(code => '<span>' + escape(code) + ' ' + escape(localMoney(expenses.filter(e => e.currency === code).reduce((sum, e) => sum + e.amount, 0), code)) + '</span>').join('') + '</div>' : '') + '</div></div>';
+  html += '<div class="filters">' + (trip.members.length > 1 ? action('my-only', '🙋 내 비용만', 'class="' + (myOnly ? 'selected' : '') + '" aria-pressed="' + myOnly + '"') : '') + action('filter', '전체', 'data-filter="" class="' + (!categoryFilter ? 'selected' : '') + '"') +
     used.map(([id, label]) => action('filter', categoryEmoji[id] + ' ' + label, 'data-filter="' + id + '" class="' + (categoryFilter === id ? 'selected' : '') + '"')).join('') + '</div>';
   if (!expenses.length) html += '<section class="surface empty"><h2>아직 기록한 지출이 없어요</h2><p>항공권·숙소처럼 출발 전에 쓴 돈은 여행준비로, 현지 지출은 일차별로 기록하세요.</p></section>';
   else if (!visible.length) html += '<p class="empty">조건에 맞는 지출이 없어요</p>';
   for (const day of days) {
     const list = visible.filter(e => e.day === day);
-    html += '<section class="day-group"><div class="day-heading"><div><strong>' + dayTitle(trip, day) + '</strong><small>' + list.length + '건 · ' + won(total(list)) + '</small></div>' +
-      action('add-day', '⊕', 'data-day="' + day + '" aria-label="' + dayLabel(day) + ' 지출 추가" class="icon-button"') + '</div>';
+    html += '<section class="day-group"><div class="day-heading"><div><strong>' + dayTitle(trip, day) + '</strong><small>' + list.length + '건 · ' + won(list.reduce((sum, e) => sum + (myOnly ? myShare(e) : krw(e.amount, e.rate)), 0)) + '</small></div>' +
+      action('add-day', '<span class="circle-add">' + svgIcon('add') + '</span>', 'data-day="' + day + '" aria-label="' + dayLabel(day) + ' 지출 추가" class="icon-button"') + '</div>';
     html += list.map(e => {
       const names = peopleFor(e, trip.members.length).payers.map(i => trip.members[i]).join(', ');
       const meta = escape(e.place || payments[e.payment] || '') + (trip.members.length > 1 ? ' · ' + escape(names) + ' 결제' : '');
-      return '<button type="button" class="expense-row" data-action="edit-expense" data-id="' + e.id + '"><span class="category-badge">' + categoryEmoji[e.category] + '</span>' +
+      return '<button type="button" class="expense-row" data-action="edit-expense" data-id="' + e.id + '"><span class="category-badge" style="--category-color:' + categoryColors[e.category] + '">' + categoryEmoji[e.category] + '</span>' +
         '<span class="expense-name"><strong>' + escape(e.title) + '</strong><small>' + meta + '</small></span><span class="expense-amount"><strong>' +
-        (e.currency === 'KRW' ? won(e.amount) : escape(currencyFormat.format(e.amount)) + ' ' + escape(e.currency)) + '</strong>' + (e.currency === 'KRW' ? '' : '<small>' + won(krw(e.amount, e.rate)) + '</small>') +
-        (e.refund ? '<small class="refund">환급 −' + escape(currencyFormat.format(e.refund)) + '</small>' : '') + (myOnly ? '<small>내 몫 ' + won(myShare(e)) + '</small>' : '') + '</span></button>';
+        escape(localMoney(e.amount, e.currency)) + '</strong>' + (e.currency === 'KRW' ? '' : '<small>' + won(krw(e.amount, e.rate)) + '</small>') +
+        (e.refund ? '<small class="refund">환급 −' + escape(localMoney(e.refund, e.currency)) + '</small>' : '') + (myOnly ? '<small>내 몫 ' + won(myShare(e)) + '</small>' : '') + '</span></button>';
     }).join('') + '</section>';
   }
-  html += '</section><aside class="side-summary surface"><h2>가계부 요약</h2>' + row('총 지출', won(gross)) +
-    row('결산', won(total(expenses))) + row('함께 쓴 돈', won(settle(trip, expenses).sharedTotal)) +
-    '<p>지출을 선택하면 내용을 수정할 수 있어요.</p>' + action('new-expense', '+ 지출 추가') + '</aside>';
+  const categoryTotals = Object.entries(categories).map(([id, name]) => ({ id, name, value: expenses.filter(e => e.category === id).reduce((sum, e) => sum + krw(e.amount, e.rate), 0) }))
+    .filter(item => item.value > 0).sort((a, b) => b.value - a.value);
+  const transfers = settle(trip, expenses).transfers;
+  html += '</section><aside class="side-summary surface"><h2>한눈에 보기</h2><p>왼쪽 목록에서 지출을 누르면 이 자리에서 바로 수정할 수 있어요.</p>' +
+    action('new-expense', svgIcon('add') + ' 지출 추가') +
+    (categoryTotals.length ? '<h3>카테고리</h3>' + categoryTotals.map(item => '<div class="summary-stat"><span class="category-badge" style="--category-color:' + categoryColors[item.id] + '">' + categoryEmoji[item.id] + '</span><div><div><span>' + item.name + '</span><small>' + (item.value / Math.max(1, gross) * 100).toFixed(1) + '%</small><strong>' + won(item.value) + '</strong></div><div class="bar-track"><div style="width:' + Math.min(100, item.value / Math.max(1, gross) * 100) + '%;background:' + categoryColors[item.id] + '"></div></div></div></div>').join('') : '') +
+    (trip.members.length > 1 && transfers.length ? '<h3>1/N 정산</h3>' + transfers.map(t => row(escape(t.from) + ' → ' + escape(t.to), won(t.krw))).join('') : '') + '</aside>';
   return html;
 }
 
 function statsView(trip, expenses) {
   if (!expenses.length) return '<section class="empty">지출을 기록하면 통계가 보여요</section>';
-  const valueOf = e => statsRefund ? netKrw(e) : krw(e.amount, e.rate);
-  const byCategory = Object.entries(categories).map(([id, name]) => ({ id, name, value: expenses.filter(e => e.category === id).reduce((sum, e) => sum + valueOf(e), 0) })).filter(x => x.value);
-  const max = Math.max(1, ...byCategory.map(x => x.value));
-  const groups = unique(expenses.map(e => e.day));
-  const currencies = unique(expenses.map(e => e.currency));
-  const methods = Object.entries(payments).filter(([id]) => expenses.some(e => e.payment === id));
-  const palette = ['#0fa394', '#ee8a47', '#617bd7', '#a66ab9', '#db6583', '#27a9c0', '#97ab4e'];
-  const sum = byCategory.reduce((n, item) => n + Math.max(0, item.value), 0);
+  const valueOf = expense => statsRefund ? netKrw(expense) : krw(expense.amount, expense.rate);
+  const sum = expenses.reduce((n, expense) => n + valueOf(expense), 0);
+  const categoriesUsed = Object.entries(categories).map(([id, name]) => ({
+    id, name, value: expenses.filter(expense => expense.category === id).reduce((n, expense) => n + valueOf(expense), 0),
+  })).filter(item => item.value > 0).sort((a, b) => b.value - a.value);
   let angle = 0;
-  const arcs = byCategory.map((item, index) => {
-    const next = angle + Math.max(0, item.value) / Math.max(1, sum) * 100;
-    const arc = palette[index % palette.length] + ' ' + angle + '% ' + next + '%';
-    angle = next;
-    return arc;
+  const arcs = categoriesUsed.map(item => {
+    const end = angle + item.value / Math.max(1, sum) * 100;
+    const part = categoryColors[item.id] + ' ' + angle + '% ' + Math.max(angle, end - .5) + '%, white ' + Math.max(angle, end - .5) + '% ' + end + '%';
+    angle = end;
+    return part;
   }).join(', ');
-  const bar = (label, value, scale) => '<div class="stat-item">' + row(label, won(value)) + '<div class="bar-track"><div style="width:' + Math.max(0, Math.min(100, value / scale * 100)) + '%"></div></div></div>';
-  return '<div class="pane-grid"><section class="surface"><h2>카테고리별 지출</h2>' +
+  const statBar = (label, value, max, color, detail = '', badge = '') => '<div class="stat-row">' +
+    (badge ? '<span class="category-badge" style="--category-color:' + color + '">' + badge + '</span>' : '') +
+    '<div class="stat-body"><div class="stat-line"><span>' + label + '</span><span class="stat-detail">' + detail + '</span><strong>' + won(value) + '</strong></div>' +
+    '<div class="bar-track"><div style="width:' + Math.max(0, Math.min(100, value / Math.max(1, max) * 100)) + '%;background:' + color + '"></div></div></div></div>';
+  const days = unique(expenses.map(e => e.day)).sort((a, b) => a - b).map(day => ({
+    day, value: expenses.filter(e => e.day === day).reduce((n, e) => n + valueOf(e), 0),
+  }));
+  const currencyCodes = unique(expenses.map(e => e.currency));
+  const gross = expenses.reduce((n, e) => n + krw(e.amount, e.rate), 0);
+  const methods = Object.entries(payments).map(([id, name]) => ({ id, name, value: expenses.filter(e => e.payment === id).reduce((n, e) => n + krw(e.amount, e.rate), 0) })).filter(item => item.value);
+  return '<div class="pane-grid stats-grid"><section class="surface"><h2>카테고리별 지출</h2>' +
     (expenses.some(e => e.refund) ? '<div class="filters">' + action('stats-refund', '결제 금액', 'data-refund="false" class="' + (!statsRefund ? 'selected' : '') + '"') + action('stats-refund', '환급 반영', 'data-refund="true" class="' + (statsRefund ? 'selected' : '') + '"') + '</div>' : '') +
-    '<div class="donut" style="background:conic-gradient(' + arcs + ')"><span>' + (statsRefund ? '결산 합계' : '총 지출') + '<br><strong>' + won(expenses.reduce((n, e) => n + valueOf(e), 0)) + '</strong></span></div>' +
-    byCategory.map(x => bar(categoryEmoji[x.id] + ' ' + x.name, x.value, max)).join('') + '</section><div><section class="surface"><h2>일차별 지출</h2>' +
-    groups.map(day => bar(dayLabel(day), expenses.filter(e => e.day === day).reduce((sum, e) => sum + valueOf(e), 0), Math.max(1, ...groups.map(d => expenses.filter(e => e.day === d).reduce((s, e) => s + valueOf(e), 0))))).join('') +
-    '</section><section class="surface"><h2>통화별 금액</h2>' + currencies.map(code => row(code, escape(currencyFormat.format(expenses.filter(e => e.currency === code).reduce((s, e) => s + e.amount, 0))) + ' ' + escape(code))).join('') +
-    currencies.map(code => { const refund = expenses.filter(e => e.currency === code).reduce((s, e) => s + (e.refund || 0), 0); return refund ? row(code + ' 면세 환급', '−' + currencyFormat.format(refund) + ' ' + code) : ''; }).join('') +
-    row('총금액 (원화)', won(expenses.reduce((s, e) => s + krw(e.amount, e.rate), 0))) +
-    (expenses.some(e => e.refund) ? row('환급 반영 결산', won(total(expenses))) : '') + '</section><section class="surface"><h2>결제수단별</h2>' +
-    methods.map(([id, name]) => bar(name, expenses.filter(e => e.payment === id).reduce((s, e) => s + krw(e.amount, e.rate), 0), Math.max(1, expenses.reduce((s, e) => s + krw(e.amount, e.rate), 0)))).join('') + '</section></div></div>';
+    '<div class="donut" style="background:conic-gradient(' + (arcs || '#e5e8eb 0 100%') + ')"><span>' + (statsRefund ? '결산 합계' : '총 지출') + '<strong>' + won(sum) + '</strong></span></div>' +
+    categoriesUsed.map(item => statBar(item.name, item.value, sum, categoryColors[item.id], (item.value / Math.max(1, sum) * 100).toFixed(1) + '%', categoryEmoji[item.id])).join('') + '</section>' +
+    '<div><section class="surface"><h2>일차별 지출</h2>' + days.map(item => statBar(dayTitle(trip, item.day), item.value, Math.max(...days.map(d => d.value)), 'var(--green)')).join('') + '</section>' +
+    '<section class="surface"><h2>통화별 금액</h2>' + currencyCodes.map(code => row(code, escape(localMoney(expenses.filter(e => e.currency === code).reduce((n, e) => n + e.amount, 0), code)))).join('') +
+    currencyCodes.map(code => { const refund = expenses.filter(e => e.currency === code).reduce((n, e) => n + (e.refund || 0), 0); return refund ? row(code + ' 면세 환급', '−' + escape(localMoney(refund, code))) : ''; }).join('') +
+    '<hr>' + row('총금액 (원화)', won(gross)) + (expenses.some(e => e.refund) ? row('환급 반영 결산', won(total(expenses))) : '') + '</section>' +
+    '<section class="surface"><h2>결제수단별</h2>' + methods.map(item => statBar(item.name, item.value, gross, '#ec7855', Math.round(item.value / Math.max(1, gross) * 100) + '%')).join('') + '</section></div></div>';
+}
+
+function memberDot(name, index) {
+  const colors = ['#0e9f92','#e5734a','#6366f1','#ec4899','#22a06b','#ca8a04','#0ea5e9','#9333ea'];
+  return '<span class="member-dot" style="--member-color:' + colors[index % colors.length] + '">' + escape(name.slice(0, 1)) + '</span><strong>' + escape(name) + '</strong>';
 }
 
 function settleView(trip, expenses) {
   if (trip.members.length < 2) return '<section class="empty"><span class="empty-icon">🤝</span><h2>동행자를 추가하면 1/N 정산을 할 수 있어요</h2><p>결제한 사람과 나눠 낼 사람을 선택하면 송금액을 계산해 드려요.</p>' + action('edit-trip', '동행자 추가') + '</section>';
   const result = settle(trip, expenses);
-  return '<div class="pane-grid"><div><section class="cover-hero settlement-hero"><div class="cover-shade"><p>함께 쓴 돈 ' + result.shared.length + '건 · ' + trip.members.length + '명</p><strong>' + won(result.sharedTotal) + '</strong><span class="glass-chips"><span>송금 ' + result.transfers.length + '번이면 끝</span></span></div></section>' +
-    '<section class="surface"><h2>보낼 돈</h2>' + (result.transfers.length ? result.transfers.map(t => row(escape(t.from) + ' → ' + escape(t.to), won(t.krw))).join('') : '<p>정산할 금액이 없어요 🎉</p>') +
-    '<p class="verified">✓ 검산 완료 · 보낼 돈 합계와 받을 돈 합계가 같아요.</p>' +
-    action('share-settlement', '정산 결과 보내기') + '</section></div><section class="surface"><h2>사람별 내역</h2>' +
-    trip.members.map((name, i) => '<div class="member-item"><h3>' + escape(name) + (i === 0 ? ' (나)' : '') + '</h3>' +
+  const paidTotal = result.paid.reduce((n, v) => n + v, 0);
+  const owedTotal = result.owed.reduce((n, v) => n + v, 0);
+  const transfersTotal = result.transfers.reduce((n, t) => n + t.krw, 0);
+  const verified = paidTotal === result.sharedTotal && owedTotal === result.sharedTotal &&
+    transfersTotal === result.paid.reduce((n, v, i) => n + Math.max(0, v - result.owed[i]), 0);
+  const personals = trip.members.map((_, i) => expenses.filter(e => {
+    const p = peopleFor(e, trip.members.length);
+    return p.payers.length === 1 && p.split.length === 1 && p.payers[0] === i && p.split[0] === i;
+  }).reduce((n, e) => n + netKrw(e), 0));
+  const transfers = result.transfers.map(t => '<div class="transfer-row"><span>' + memberDot(t.from, trip.members.indexOf(t.from)) + '</span><b>→</b><span>' + memberDot(t.to, trip.members.indexOf(t.to)) + '</span><strong>' + won(t.krw) + '</strong></div>').join('');
+  const people = trip.members.map((name, i) => {
+    const balance = result.paid[i] - result.owed[i];
+    return '<div class="member-item"><div class="settle-member-head"><span>' + memberDot(name + (i === 0 ? '(나)' : ''), i) + '</span><strong class="' + (balance < 0 ? 'outgoing' : '') + '">' +
+      (balance > 0 ? '받을 돈 ' + won(balance) : balance < 0 ? '보낼 돈 ' + won(-balance) : '정산 완료') + '</strong></div>' +
       row('함께 쓴 돈 중 결제', won(result.paid[i])) + row('함께 쓴 돈 중 부담', won(result.owed[i])) +
-      row('개인 지출', won(expenses.filter(e => { const p = peopleFor(e, trip.members.length); return p.payers.length === 1 && p.split.length === 1 && p.payers[0] === i && p.split[0] === i; }).reduce((n, e) => n + netKrw(e), 0))) +
-      row('총 사용액', won(result.owed[i] + expenses.filter(e => { const p = peopleFor(e, trip.members.length); return p.payers.length === 1 && p.split.length === 1 && p.payers[0] === i && p.split[0] === i; }).reduce((n, e) => n + netKrw(e), 0))) +
-      row(result.paid[i] >= result.owed[i] ? '받을 돈' : '보낼 돈', won(Math.abs(result.paid[i] - result.owed[i]))) + '</div>').join('') +
-    action('edit-trip', '동행자 편집', 'class="ghost"') + '</section></div>';
+      row('개인 지출', won(personals[i])) + row('총 사용액', won(result.owed[i] + personals[i])) + '</div>';
+  }).join('');
+  return '<div class="pane-grid settle-grid"><div><section class="cover-hero settlement-hero"><div class="cover-shade"><p>함께 쓴 돈 ' + result.shared.length + '건 · ' + trip.members.length + '명</p><strong>' + won(result.sharedTotal) + '</strong><span class="glass-chips"><span class="strong">송금 ' + result.transfers.length + '번이면 끝</span>' + (verified ? '<span>✓ 검산 완료</span>' : '') + '</span></div></section>' +
+    '<section class="surface"><h2>보낼 돈</h2>' + (transfers || '<p>정산할 금액이 없어요 🎉</p>') +
+    '<p class="verified">' + (verified ? '✓ 검산 완료 · 보낼 돈 합계 ' + won(transfersTotal) + ' = 받을 돈 합계, 부담액 합계 = 함께 쓴 돈' : '⚠ 검산 불일치') + '</p>' +
+    action('share-settlement', '정산 결과 보내기 (카카오톡 등)', verified ? 'class="settle-share"' : 'class="settle-share" disabled') +
+    '<p class="settle-note">지출마다 결산 원화(환급 반영)를 나눠 낼 사람 수로 나누고, 나누어떨어지지 않는 몇 원은 결제자부터 1원씩 더 부담해요. 외화는 기록한 환율로 원화로 바꿔 계산해요.</p></section></div>' +
+    '<div><section class="surface"><h2>사람별 내역</h2>' + people + '</section>' + action('edit-trip', '동행자 편집', 'class="ghost"') + '</div></div>';
 }
 
 function calcResult() {
   const rate = Number(calcRate) / unit(calcCode);
   const value = Number(calcAmount);
   return !calcAmount || !Number.isFinite(value) || !rate ? '금액을 입력하세요' :
-    calcToKrw ? '= ' + won(Math.round(value * rate)) : '= ' + currencyFormat.format(value / rate) + ' ' + calcCode;
+    calcToKrw ? won(Math.round(value * rate)) : localMoney(value / rate, calcCode);
+}
+
+function calcSteps(code, rate) {
+  const perUnit = Number(rate) / unit(code);
+  const steps = unit(code) >= 100 && perUnit < 1 ? [10000, 50000, 100000, 500000, 1000000] :
+    unit(code) >= 100 ? [100, 500, 1000, 5000, 10000] : perUnit < 100 ? [10, 50, 100, 500, 1000] : [1, 5, 10, 50, 100];
+  return steps.map(value => row(localMoney(value, code), won(Math.round(value * perUnit)))).join('');
 }
 
 function calcView(trip) {
   const available = unique([...(trip.currencies || []).filter(c => c !== 'KRW'), calcCode]);
-  const perUnit = Number(calcRate) / unit(calcCode);
-  const steps = unit(calcCode) >= 100 && perUnit < 1 ? [10000, 50000, 100000, 500000, 1000000] :
-    unit(calcCode) >= 100 ? [100, 500, 1000, 5000, 10000] : perUnit < 100 ? [10, 50, 100, 500, 1000] : [1, 5, 10, 50, 100];
-  return '<div class="pane-grid"><div><section class="surface"><h2>환율 계산기</h2><div class="filters">' +
+  const originalRate = quoteRate(trip.rates?.[calcCode] ?? rates[calcCode] ?? 1, calcCode);
+  return '<div class="pane-grid calc-grid"><div><section class="surface"><h2>환율 계산기</h2><div class="calc-currencies">' +
     available.map(code => action('calc-code', escape(code), 'data-code="' + escape(code) + '" class="' + (code === calcCode ? 'selected' : '') + '"')).join('') +
-    '<select id="calc-other" aria-label="다른 통화"><option value="">다른 통화</option>' + Object.keys(rates).filter(code => code !== 'KRW' && !available.includes(code)).map(code => option(code, code + ' ' + (currencySymbols[code] || ''), '')).join('') + '</select></div><label>' + (calcToKrw ? calcCode + ' 금액' : '원화 금액') + '<input id="calc-amount" inputmode="decimal" value="' + escape(calcAmount) + '"></label>' +
-    '<div class="calc-result"><strong id="calc-result">' + calcResult() + '</strong>' + action('calc-flip', '⇄ 바꾸기', 'class="ghost"') + '</div></section>' +
-    '<section class="surface"><h2>빠른 환산표</h2><div id="calc-steps">' + steps.map(value => row(currencyFormat.format(value) + ' ' + calcCode, won(Math.round(value * perUnit)))).join('') + '</div></section></div>' +
-    '<div><section class="surface"><h2>적용 환율</h2><label>' + unit(calcCode) + ' ' + calcCode + ' =<input id="calc-rate" type="number" step="any" min="0" value="' + escape(calcRate) + '"></label><p>여행 환율: ' + won((trip.rates?.[calcCode] ?? rates[calcCode]) * unit(calcCode)) + ' / ' + unit(calcCode) + ' ' + calcCode + '</p>' +
-    action('calc-save', '여행 환율로 저장', 'class="ghost"') + '</section><section class="surface"><h2>최신 환율</h2><p>인터넷에서 오늘의 기준 환율을 받아와요. 카드사·환전소 환율과는 차이가 있을 수 있어요.</p>' + action('calc-latest', '최신 환율 불러오기') +
-    (latestRates ? '<div class="latest-rates">' + unique([calcCode, ...available]).map(code => latestRates[code] ? row(code, currencyFormat.format(latestRates[code] * unit(code)) + '원 / ' + unit(code) + ' ' + code) : '').join('') +
+    '<select id="calc-other" aria-label="다른 통화"><option value="">다른 통화</option>' + Object.keys(rates).filter(code => code !== 'KRW' && !available.includes(code)).map(code => option(code, code + ' ' + (currencySymbols[code] || ''), '')).join('') + '</select></div>' +
+    '<input id="calc-amount" inputmode="decimal" aria-label="' + (calcToKrw ? calcCode : '원화') + ' 금액" placeholder="' + (calcToKrw ? (currencyNames[calcCode] || calcCode) : '원화') + ' 금액" value="' + escape(calcAmount) + '">' +
+    '<div class="calc-result"><strong id="calc-result">' + calcResult() + '</strong>' + action('calc-flip', '⇄ 바꾸기', 'class="calc-flip"') + '</div></section>' +
+    '<section class="surface"><h2>빠른 환산표</h2><div id="calc-steps">' + calcSteps(calcCode, calcRate) + '</div></section></div>' +
+    '<div><section class="surface"><h2>적용 환율</h2><div class="calc-rate-row"><span>' + unit(calcCode) + ' ' + calcCode + ' =</span><label><input id="calc-rate" type="number" step="any" min="0" value="' + escape(calcRate) + '"><span>원</span></label></div>' +
+    '<p>여행 환율: ' + unit(calcCode) + ' ' + calcCode + ' = ' + escape(currencyFormat.format(originalRate)) + '원</p>' +
+    action('calc-save', '여행 환율로 저장', 'class="ghost"') + '</section><section class="surface"><h2>최신 환율</h2><p>인터넷에서 오늘의 기준 환율을 받아와요(open.er-api.com). 카드사·환전소 환율과는 조금 다를 수 있어요.</p>' + action('calc-latest', '최신 환율 불러오기') +
+    (latestRates ? '<div class="latest-rates">' + unique([calcCode, ...available]).map(code => latestRates[code] ? row(code, currencyFormat.format(quoteRate(latestRates[code], code)) + '원 / ' + unit(code) + ' ' + code) : '').join('') +
     action('calc-apply-latest', '이 여행의 기본 환율로 적용', 'class="ghost"') + '</div>' : '') + '</section></div></div>';
 }
 
@@ -274,32 +329,33 @@ function render() {
       (data.trips.length ? '<p>여행 ' + data.trips.length + '개 · 지출 ' + data.expenses.length + '건 · 총 ' + won(grandTotal) + '</p>' : '') + '</div>' +
       (data.trips.length ? '<div class="trips">' + data.trips.map((item, index) => {
         const expenses = expensesFor(item);
-        return '<article class="trip-card" ' + coverStyle(item) + '><button class="trip-open" type="button" data-action="open" data-id="' + item.id + '" aria-label="' + escape(item.name) + ' 열기"><span class="cover-plane" aria-hidden="true">✈</span>' +
+        return '<article class="trip-card" ' + coverStyle(item) + '><button class="trip-open" type="button" data-action="open" data-id="' + item.id + '" aria-label="' + escape(item.name) + ' 열기">' + svgIcon('flight', 'cover-plane') +
           (tripStatus(item) ? '<span class="trip-status glass-chips"><span>' + escape(tripStatus(item)) + '</span></span>' : '') +
           '<span class="card-content"><strong>' + escape(item.name) + '</strong><small>' + escape(period(item)) + '</small><span class="card-bottom"><span class="glass-chips"><span>' + expenses.length + '건</span>' +
-          (item.members.length > 1 ? '<span>' + item.members.length + '명</span>' : '') + '</span><b>' + won(total(expenses)) + '</b></span></span></button>' +
-          '<div class="card-menu">' + menu(action('home-edit', '여행 정보 수정', 'data-id="' + item.id + '"')) + '</div>' +
+          (item.members.length > 1 ? '<span>' + item.members.length + '명</span>' : '') +
+          item.currencies.filter(code => code !== 'KRW').slice(0, 2).map(code => '<span>' + escape(code) + '</span>').join('') + '</span><b>' + won(total(expenses)) + '</b></span></span></button>' +
+          '<div class="card-menu">' + menu(action('home-edit', '여행 정보·사진 수정', 'data-id="' + item.id + '"') + action('home-delete', '삭제', 'data-id="' + item.id + '" class="danger-text"')) + '</div>' +
           (reordering ? '<div class="order-controls">' + action('up', '↑ 위로', 'data-id="' + item.id + '"' + (index === 0 ? ' disabled' : '')) +
           action('down', '↓ 아래로', 'data-id="' + item.id + '"' + (index === data.trips.length - 1 ? ' disabled' : '')) + '</div>' : '') + '</article>';
       }).join('') + '</div>' : '<section class="empty home-empty"><span class="empty-icon">🧳</span><h2>첫 여행 가계부를 만들어 보세요</h2><p>일차별로 지출을 기록하고, 환율·카테고리 통계·1/N 정산까지 한 번에 확인할 수 있어요.</p>' +
         action('new-trip', '새 여행 만들기') + action('import', 'CSV 가져오기', 'class="ghost"') + '</section>') +
       (reordering ? '<div class="order-done">' + action('reorder', '순서 조정 완료', 'class="ghost"') + '</div>' : '') +
-      action('new-trip', '+ 새 여행', 'class="fab"');
+      action('new-trip', svgIcon('add') + ' 새 여행', 'class="fab"');
     return;
   }
   const expenses = expensesFor(trip);
   const name = escape(trip.name);
-  app.innerHTML = '<header class="native-top trip-top">' + action('home', '←', 'class="icon-button" aria-label="여행 목록"') +
+  app.innerHTML = '<header class="native-top trip-top">' + action('home', svgIcon('back'), 'class="icon-button" aria-label="여행 목록"') +
     '<h1>' + name + (activeTab === 'ledger' ? '' : ' · ' + tabs.find(t => t[0] === activeTab)[2]) + '</h1>' +
-    action('edit-trip', '⚙', 'class="icon-button" aria-label="여행 정보·동행자"') +
+    action('edit-trip', svgIcon('tune'), 'class="icon-button" aria-label="여행 정보·동행자"') +
     menu(action('share', '읽기 전용 초대 링크') + action('export', 'CSV로 내보내기') + action('import', 'CSV 가져오기') + action('account', '클라우드') +
       (window.TripBookOpenNative ? action('open-native', '기존 Android 화면 열기') : '')) + '</header>' +
     '<div class="trip-layout"><nav class="trip-nav" aria-label="여행 메뉴">' +
-    action('new-expense', '+', 'class="rail-add" aria-label="지출 추가"') +
-    tabs.map(([key, icon, label]) => action('tab', '<span aria-hidden="true">' + icon + '</span><span>' + label + '</span>', 'data-tab="' + key + '" class="' + (activeTab === key ? 'active' : '') + '" aria-current="' + (activeTab === key ? 'page' : 'false') + '"')).join('') +
+    action('new-expense', svgIcon('add'), 'class="rail-add" aria-label="지출 추가"') +
+    tabs.map(([key, icon, label]) => action('tab', '<span aria-hidden="true">' + svgIcon(icon) + '</span><span>' + label + '</span>', 'data-tab="' + key + '" class="' + (activeTab === key ? 'active' : '') + '" aria-current="' + (activeTab === key ? 'page' : 'false') + '"')).join('') +
     '</nav><div class="trip-content">' +
     (activeTab === 'ledger' ? ledgerView(trip, expenses) : activeTab === 'stats' ? statsView(trip, expenses) : activeTab === 'settle' ? settleView(trip, expenses) : calcView(trip)) +
-    '</div></div>' + (activeTab === 'ledger' ? action('new-expense', '+ 지출 추가', 'class="fab"') : '');
+    '</div></div>' + (activeTab === 'ledger' ? action('new-expense', svgIcon('add') + ' 지출 추가', 'class="fab"') : '');
 }
 
 function show(title, content, primary, submit, extra = "", mode = "normal") {
@@ -330,6 +386,8 @@ function show(title, content, primary, submit, extra = "", mode = "normal") {
 }
 
 const currencySymbols = { KRW: "₩", JPY: "¥", USD: "$", EUR: "€", CNY: "¥", TWD: "NT$", HKD: "HK$", THB: "฿", VND: "₫", PHP: "₱", SGD: "S$", MYR: "RM", IDR: "Rp", GBP: "£", CHF: "CHF", AUD: "A$", NZD: "NZ$", CAD: "C$" };
+const currencyNames = { JPY: "일본 엔", USD: "미국 달러", EUR: "유로", CNY: "중국 위안", TWD: "대만 달러", HKD: "홍콩 달러", THB: "태국 바트", VND: "베트남 동", GBP: "영국 파운드" };
+const quoteRate = (value, code) => Number((value * unit(code)).toPrecision(12));
 
 async function resizeCover(file) {
   if (!file.type.startsWith("image/")) throw new Error("사진 파일을 선택해 주세요.");
@@ -351,7 +409,7 @@ function editTrip(trip) {
   const rateLine = code => '<label class="rate-row" data-rate="' + code + '"' +
     (selectedCurrencies.includes(code) ? '' : ' style="display:none"') + '><span>' + unit(code) + ' ' + code + ' =</span>' +
     '<input type="number" step="any" min="0.00000001" name="rate-' + code + '" value="' +
-    escape((trip?.rates?.[code] ?? rates[code] ?? 1) * unit(code)) + '"><span>원</span></label>';
+    escape(quoteRate(trip?.rates?.[code] ?? rates[code] ?? 1, code)) + '"><span>원</span></label>';
   const memberLine = (name, index) => '<div class="member-row" data-original="' + index + '">' +
     '<label>' + (index === 0 ? '나' : '동행자 ' + index) + '<input name="member" maxlength="80" value="' + escape(name) + '" required></label>' +
     (index === 0 ? '' : '<button type="button" class="icon-button remove-member" aria-label="동행자 삭제">×</button>') + '</div>';
@@ -472,15 +530,19 @@ function editTrip(trip) {
   };
 }
 
-function editExpense(trip, expense, day = 1) {
+function editExpense(trip, expense, day) {
   const all = trip.members.map((_, i) => i);
   const people = expense ? peopleFor(expense, all.length) : { payers: [0], split: all };
   const initialCode = expense?.currency || trip.currencies?.[0] || "KRW";
+  const today = new Date();
+  const todayDay = epochDay(dateInput(Math.floor((Date.now() - today.getTimezoneOffset() * 60000) / 86400000)));
+  const defaultDay = day ?? (trip.startDate != null && todayDay >= trip.startDate && todayDay <= (trip.endDate ?? trip.startDate)
+    ? todayDay - trip.startDate + 1 : expensesFor(trip).at(-1)?.day ?? (trip.startDate != null && todayDay < trip.startDate ? 0 : 1));
   const state = {
     code: initialCode, amount: String(Math.abs(expense?.amount ?? "")),
-    refundKind: Number(expense?.amount) < 0, rate: String((expense?.rate ?? trip.rates?.[initialCode] ?? rates[initialCode] ?? 1) * unit(initialCode)),
-    category: expense?.category || "FOOD", day: expense?.day ?? day, payment: expense?.payment || "CARD",
-    payers: [...people.payers], split: [...people.split], keypad: !expense, more: Boolean(expense?.place || expense?.refund || expense?.memo),
+    refundKind: Number(expense?.amount) < 0, rate: String(quoteRate(expense?.rate ?? trip.rates?.[initialCode] ?? rates[initialCode] ?? 1, initialCode)),
+    category: expense?.category || "FOOD", day: expense?.day ?? defaultDay, payment: expense?.payment || "CARD",
+    payers: [...people.payers], split: [...people.split], keypad: !expense, more: Boolean(expense?.place || expense?.refund || expense?.memo), peopleExpanded: all.length < 5,
   };
   const days = Math.max(1, (trip.endDate ?? trip.startDate ?? 0) - (trip.startDate ?? 0) + 1, ...expensesFor(trip).map(e => e.day), state.day) + 1;
   const currencies = unique([...(trip.currencies || []), ...Object.keys(rates)]);
@@ -488,23 +550,32 @@ function editExpense(trip, expense, day = 1) {
   const chip = (group, key, label, selected) => '<button type="button" data-choice="' + group + '" data-value="' + key + '" class="' + (selected ? 'selected' : '') + '">' + label + '</button>';
   const peopleRows = () => trip.members.map((name, i) => '<div class="person-row"><span class="person-avatar" style="--person:' + ['#0fa394','#ee8a47','#617bd7','#a66ab9','#db6583'][i % 5] + '">' + escape(name[0]) + '</span><strong>' + escape(name) + (i === 0 ? ' (나)' : '') + '</strong><label><input type="checkbox" data-person="payer" value="' + i + '"' + (state.payers.includes(i) ? ' checked' : '') + '> 결제</label><label><input type="checkbox" data-person="split" value="' + i + '"' + (state.split.includes(i) ? ' checked' : '') + '> 함께</label></div>').join('');
   dialog.dataset.mode = "expense";
-  form.className = "expense-editor";
-  form.innerHTML = '<header class="expense-top"><button type="button" class="icon-button" data-close aria-label="닫기">×</button><h2>' + (expense ? '지출 수정' : '지출 추가') + '</h2><div class="kind-toggle">' + chip('kind', 'expense', '지출', !state.refundKind) + chip('kind', 'refund', '환불', state.refundKind) + '</div>' + (expense ? '<button type="button" class="icon-button danger-text" id="delete" aria-label="삭제">▤</button>' : '') + '</header>' +
-    '<div class="expense-scroll"><section class="amount-hero"><select name="currency" aria-label="통화">' + currencies.map(c => option(c, c + ' ' + (currencySymbols[c] || ''), state.code)).join('') + '</select><button type="button" id="open-keypad" class="amount-display"></button><span class="amount-krw"></span><label class="rate-chip">환율 <input name="rate" inputmode="decimal" type="number" min="0.00000001" step="any" value="' + escape(state.rate) + '"> 원 / ' + unit(state.code) + ' ' + state.code + '</label></section>' +
+  form.className = expense ? "expense-editor editing" : "expense-editor";
+  form.innerHTML = '<header class="expense-top"><button type="button" class="icon-button" data-close aria-label="닫기">×</button><h2>' + (expense ? '지출 수정' : '지출 추가') + '</h2><div class="kind-toggle">' + chip('kind', 'expense', '지출', !state.refundKind) + chip('kind', 'refund', '환불', state.refundKind) + '</div>' + (expense ? '<button type="button" class="icon-button danger-text" id="delete" aria-label="삭제">' + svgIcon('trash') + '</button>' : '') + '</header>' +
+    '<div class="expense-scroll"><section class="amount-hero"><select name="currency" aria-label="통화">' + currencies.map(c => option(c, c + ' ' + (currencySymbols[c] || ''), state.code)).join('') + '</select><button type="button" id="open-keypad" class="amount-display"></button><span class="amount-krw"></span><label class="rate-chip"><span class="rate-unit">' + unit(state.code) + ' ' + state.code + ' =</span><input name="rate" inputmode="decimal" type="number" min="0.00000001" step="any" value="' + escape(state.rate) + '"><span>원 ✎</span></label></section>' +
     '<input class="expense-title" name="title" maxlength="180" placeholder="어디에 쓰셨나요?  예: 이치란 라멘" value="' + escape(expense?.title) + '">' +
-    section('카테고리', '<div class="category-choices">' + Object.entries(categories).map(([id, name]) => chip('category', id, '<span>' + categoryEmoji[id] + '</span>' + name, id === state.category)).join('') + '</div>') +
+    section('카테고리', '<div class="category-choices">' + Object.entries(categories).map(([id, name]) => '<button type="button" data-choice="category" data-value="' + id + '" style="--category-color:' + categoryColors[id] + '" class="' + (id === state.category ? 'selected' : '') + '"><span>' + categoryEmoji[id] + '</span>' + name + '</button>').join('') + '</div>') +
     section('언제', '<div class="day-choices">' + Array.from({length: days + 1}, (_, d) => chip('day', d, dayLabel(d) + (d === 0 ? '<small>출발 전</small>' : trip.startDate != null ? '<small>' + dateInput(trip.startDate + d - 1).slice(5).replace('-', '.') + '</small>' : ''), d === state.day)).join('') + '</div>') +
     section('결제수단', '<div class="payment-choices">' + Object.entries(payments).map(([id, name]) => chip('payment', id, name, id === state.payment)).join('') + '</div>') +
-    section('함께한 사람', '<div class="people-head"><span>결제한 사람 · 함께 쓴 사람</span><button type="button" id="all-split">' + (state.split.length === all.length ? '결제자만' : '전원 함께') + '</button></div><div class="people-list">' + peopleRows() + '</div><button type="button" class="text-action" id="add-expense-member">+ 동행자 추가</button><p class="people-hint">한 사람만 결제하고 함께 썼다면 1/N 정산에 반영돼요.</p>') +
+    section('함께한 사람', '<div class="people-card">' + (all.length > 1 ? '<button type="button" class="people-summary" id="people-summary"' + (all.length < 5 ? ' disabled' : '') + '></button>' : '') + '<div class="people-details"' + (state.peopleExpanded ? '' : ' hidden') + '><div class="people-head"><span></span><span>결제</span><button type="button" id="all-split">함께</button></div><div class="people-list">' + peopleRows() + '</div><button type="button" class="text-action" id="add-expense-member">+ 동행자 추가</button></div></div><p class="people-hint">' + (all.length === 1 ? '동행자를 추가하면 함께 쓴 돈을 1/N 정산할 수 있어요.' : "'함께'를 누르면 전원 ↔ 결제자만으로 바꿀 수 있어요.") + '</p>') +
     '<details class="expense-more"' + (state.more ? ' open' : '') + '><summary>장소 · 면세 환급 · 메모</summary><label>장소<input name="place" value="' + escape(expense?.place) + '"></label><div class="refund-panel"><strong>면세 환급 (택스리펀)</strong><label>환급받은 금액<input name="refund" type="number" min="0" step="any" value="' + escape(expense?.refund ?? 0) + '"></label><details class="refund-calc"><summary>세율로 계산</summary><div class="form-pair"><label>세율 %<input id="tax-rate" type="number" min="0" step="any" value="' + escape(localStorage.getItem('refund.tax.' + state.code) || (state.code === 'JPY' ? '10' : '20')) + '"></label><label>환급 수수료율 %<input id="tax-fee" type="number" min="0" step="any" value="' + escape(localStorage.getItem('refund.fee') || '0') + '"></label></div><label class="tax-included"><input id="tax-included" type="checkbox"' + (localStorage.getItem('refund.included') !== 'false' ? ' checked' : '') + '> 가격에 세금 포함</label><p id="tax-result"></p><button type="button" id="apply-refund" class="secondary">환급액에 넣기</button></details></div><label>메모<textarea name="memo" rows="2">' + escape(expense?.memo) + '</textarea></label></details><p class="form-status" role="status"></p></div>' +
     '<footer class="expense-footer"><div class="keypad"' + (state.keypad ? '' : ' hidden') + '>' + ['1','2','3','⌫','4','5','6','AC','7','8','9','완료','00','0','.'].map(key => '<button type="button" data-key="' + key + '">' + key + '</button>').join('') + '</div><div class="expense-actions"' + (state.keypad ? ' hidden' : '') + '>' + (expense ? '' : '<button type="button" class="ghost" id="save-more">저장 후 계속</button>') + '<button type="submit">' + (expense ? '수정 완료' : '저장') + '</button></div></footer>';
   const update = () => {
     form.querySelector('.amount-display').textContent = (state.refundKind ? '−' : '') + (currencySymbols[state.code] || state.code) + ' ' + (state.amount ? currencyFormat.format(Number(state.amount)) : '0');
+    form.querySelector('.amount-display').classList.toggle('empty-amount', !state.amount);
     form.querySelector('.amount-krw').textContent = state.code === 'KRW' ? '' : '≈ ' + won(Math.round(Number(state.amount || 0) * Number(state.rate) / unit(state.code)));
     form.querySelector('.rate-chip').hidden = state.code === 'KRW';
     form.querySelector('.refund-panel').hidden = state.refundKind;
     form.querySelector('.keypad').hidden = !state.keypad;
     form.querySelector('.expense-actions').hidden = state.keypad;
+    form.querySelector('.people-details').hidden = !state.peopleExpanded;
+    const summary = form.querySelector('#people-summary');
+    if (summary) {
+      const payersText = state.payers.length <= 2 ? state.payers.map(i => trip.members[i]).join(', ') : trip.members[state.payers[0]] + ' 외 ' + (state.payers.length - 1) + '명';
+      const amount = Number(state.amount || 0) * Number(state.rate) / unit(state.code);
+      const perHead = state.split.length > 1 && amount > 0 ? '<small>1인 ' + won(Math.floor(amount / state.split.length)) + '</small>' : '';
+      summary.innerHTML = '<span class="avatar-stack">' + state.split.slice(0, 4).map(i => '<i style="--person:' + ['#0e9f92','#e5734a','#6366f1','#ec4899'][i % 4] + '">' + escape(trip.members[i][0]) + '</i>').join('') + (state.split.length > 4 ? '<i>+' + (state.split.length - 4) + '</i>' : '') + '</span><span><strong>' + escape(payersText) + ' 결제 · ' + (state.split.length === all.length ? '전원 ' : '') + state.split.length + '명 함께</strong>' + perHead + '</span>' + (all.length >= 5 ? '<b>' + (state.peopleExpanded ? '⌃' : '⌄') + '</b>' : '');
+    }
     form.querySelectorAll('[data-choice]').forEach(button => {
       const group = button.dataset.choice;
       button.classList.toggle('selected', group === 'kind' ? (button.dataset.value === 'refund') === state.refundKind : String(state[group]) === button.dataset.value);
@@ -514,9 +585,9 @@ function editExpense(trip, expense, day = 1) {
   form.querySelector('#open-keypad').onclick = () => { state.keypad = true; update(); };
   form.querySelector('[name="currency"]').onchange = event => {
     state.code = event.target.value;
-    state.rate = String((trip.rates?.[state.code] ?? rates[state.code] ?? 1) * unit(state.code));
+    state.rate = String(quoteRate(trip.rates?.[state.code] ?? rates[state.code] ?? 1, state.code));
     form.elements.rate.value = state.rate;
-    form.querySelector('.rate-chip').lastChild.textContent = ' 원 / ' + unit(state.code) + ' ' + state.code;
+    form.querySelector('.rate-unit').textContent = unit(state.code) + ' ' + state.code + ' =';
     update();
   };
   form.elements.rate.oninput = event => { state.rate = event.target.value; update(); };
@@ -545,12 +616,14 @@ function editExpense(trip, expense, day = 1) {
   form.querySelectorAll('[data-person]').forEach(input => input.onchange = () => {
     const values = [...form.querySelectorAll('[data-person="' + input.dataset.person + '"]:checked')].map(item => Number(item.value));
     state[input.dataset.person === 'payer' ? 'payers' : 'split'] = values;
+    update();
   });
   form.querySelector('#all-split').onclick = () => {
     state.split = state.split.length === all.length ? [...state.payers] : [...all];
     form.querySelectorAll('[data-person="split"]').forEach(input => { input.checked = state.split.includes(Number(input.value)); });
-    form.querySelector('#all-split').textContent = state.split.length === all.length ? '결제자만' : '전원 함께';
+    update();
   };
+  if (all.length >= 5) form.querySelector('#people-summary').onclick = () => { state.peopleExpanded = !state.peopleExpanded; update(); };
   form.querySelector('#add-expense-member').onclick = () => { dialog.close(); editTrip(trip); toast('동행자를 추가한 뒤 지출을 다시 입력해 주세요.'); };
   const taxEstimate = () => {
     const amount = Number(state.amount);
@@ -772,6 +845,20 @@ app.addEventListener("click", async event => {
       case "open-native": window.TripBookOpenNative?.postMessage("open"); break;
       case "new-trip": editTrip(null); break;
       case "home-edit": editTrip(data.trips.find(t => t.id === id)); break;
+      case "home-delete": {
+        const item = data.trips.find(t => t.id === id);
+        if (!item || !confirm("'" + item.name + "' 가계부와 모든 지출을 삭제할까요?")) break;
+        if (data.uid) {
+          const connection = await cloud();
+          if (connection.auth.currentUser?.uid !== data.uid) throw new Error("연결된 계정으로 다시 로그인해 주세요.");
+          await updateShare(connection, data.uid, item, [], true);
+        }
+        await save(current => ({ ...current, trips: current.trips.filter(t => t.id !== id), expenses: current.expenses.filter(e => e.tripId !== id) }));
+        await writeCover(id, null);
+        covers.delete(id);
+        render();
+        break;
+      }
       case "edit-trip": editTrip(trip); break;
       case "open": location.hash = `trip=${id}`; break;
       case "home": location.hash = ""; break;
@@ -784,6 +871,7 @@ app.addEventListener("click", async event => {
       case "filter": categoryFilter = target.dataset.filter; render(); break;
       case "my-only": myOnly = !myOnly; render(); break;
       case "tab": activeTab = target.dataset.tab; render(); break;
+      case "stats-refund": statsRefund = target.dataset.refund === "true"; render(); break;
       case "calc-code":
         calcCode = target.dataset.code;
         calcRate = String((trip.rates?.[calcCode] ?? rates[calcCode] ?? 1) * unit(calcCode));
@@ -843,6 +931,10 @@ app.addEventListener("input", event => {
   else return;
   const output = document.querySelector("#calc-result");
   if (output) output.textContent = calcResult();
+  if (event.target.id === 'calc-rate') {
+    const steps = document.querySelector('#calc-steps');
+    if (steps) steps.innerHTML = calcSteps(calcCode, calcRate);
+  }
 });
 app.addEventListener('change', event => {
   if (event.target.id !== 'calc-other' || !event.target.value) return;
