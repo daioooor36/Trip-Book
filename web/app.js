@@ -548,7 +548,8 @@ function editExpense(trip, expense, day) {
   const currencies = unique([...(trip.currencies || []), ...Object.keys(rates)]);
   const section = (label, body) => '<section class="expense-section"><h3>' + label + '</h3>' + body + '</section>';
   const chip = (group, key, label, selected) => '<button type="button" data-choice="' + group + '" data-value="' + key + '" class="' + (selected ? 'selected' : '') + '">' + label + '</button>';
-  const peopleRows = () => trip.members.map((name, i) => '<div class="person-row"><span class="person-avatar" style="--person:' + ['#0fa394','#ee8a47','#617bd7','#a66ab9','#db6583'][i % 5] + '">' + escape(name[0]) + '</span><strong>' + escape(name) + (i === 0 ? ' (나)' : '') + '</strong><label><input type="checkbox" data-person="payer" value="' + i + '"' + (state.payers.includes(i) ? ' checked' : '') + '> 결제</label><label><input type="checkbox" data-person="split" value="' + i + '"' + (state.split.includes(i) ? ' checked' : '') + '> 함께</label></div>').join('');
+  const personRow = (name, i) => '<div class="person-row"><span class="person-avatar" style="--person:' + ['#0fa394','#ee8a47','#617bd7','#a66ab9','#db6583'][i % 5] + '">' + escape(name[0]) + '</span><span class="person-info"><strong>' + escape(name) + (i === 0 ? ' (나)' : '') + '</strong><small></small></span><label><input type="checkbox" aria-label="' + escape(name) + ' 결제" data-person="payer" value="' + i + '"' + (state.payers.includes(i) ? ' checked' : '') + '></label><label><input type="checkbox" aria-label="' + escape(name) + ' 함께" data-person="split" value="' + i + '"' + (state.split.includes(i) ? ' checked' : '') + '></label></div>';
+  const peopleRows = () => trip.members.map(personRow).join('');
   dialog.dataset.mode = "expense";
   form.className = expense ? "expense-editor editing" : "expense-editor";
   form.innerHTML = '<header class="expense-top"><button type="button" class="icon-button" data-close aria-label="닫기">×</button><h2>' + (expense ? '지출 수정' : '지출 추가') + '</h2><div class="kind-toggle">' + chip('kind', 'expense', '지출', !state.refundKind) + chip('kind', 'refund', '환불', state.refundKind) + '</div>' + (expense ? '<button type="button" class="icon-button danger-text" id="delete" aria-label="삭제">' + svgIcon('trash') + '</button>' : '') + '</header>' +
@@ -569,11 +570,34 @@ function editExpense(trip, expense, day) {
     form.querySelector('.keypad').hidden = !state.keypad;
     form.querySelector('.expense-actions').hidden = state.keypad;
     form.querySelector('.people-details').hidden = !state.peopleExpanded;
+    const value = Number(state.amount || 0);
+    const rate = Number(state.rate) / unit(state.code);
+    let net = 0;
+    if (Number.isFinite(value) && Number.isFinite(rate) && rate > 0) {
+      try { net = krw(value * (state.refundKind ? -1 : 1), rate) - (state.refundKind ? 0 : krw(Number(form.elements.refund.value || 0), rate)); }
+      catch { net = 0; }
+    }
+    const allocate = order => {
+      const amounts = all.map(() => 0);
+      if (!order.length) return amounts;
+      const base = Math.floor(net / order.length);
+      order.forEach((i, position) => { amounts[i] = base + (position < net - base * order.length ? 1 : 0); });
+      return amounts;
+    };
+    const paid = allocate(state.payers);
+    const order = state.split.includes(state.payers[0]) ? [state.payers[0], ...state.split.filter(i => i !== state.payers[0])] : state.split;
+    const shares = allocate(order);
+    form.querySelectorAll('.person-row').forEach((row, i) => {
+      const details = [];
+      if (state.payers.length > 1 && state.payers.includes(i) && value) details.push('결제 ' + won(paid[i]));
+      if (all.length > 1 && state.split.includes(i) && value) details.push('부담 ' + won(shares[i]));
+      row.querySelector('.person-info small').textContent = details.join(' · ');
+    });
     const summary = form.querySelector('#people-summary');
     if (summary) {
       const payersText = state.payers.length <= 2 ? state.payers.map(i => trip.members[i]).join(', ') : trip.members[state.payers[0]] + ' 외 ' + (state.payers.length - 1) + '명';
-      const amount = Number(state.amount || 0) * Number(state.rate) / unit(state.code);
-      const perHead = state.split.length > 1 && amount > 0 ? '<small>1인 ' + won(Math.floor(amount / state.split.length)) + '</small>' : '';
+      const splitAmounts = state.split.map(i => shares[i]);
+      const perHead = splitAmounts.length > 1 && value ? '<small>1인 ' + won(Math.min(...splitAmounts)) + (Math.min(...splitAmounts) === Math.max(...splitAmounts) ? '' : '~' + won(Math.max(...splitAmounts))) + '</small>' : '';
       summary.innerHTML = '<span class="avatar-stack">' + state.split.slice(0, 4).map(i => '<i style="--person:' + ['#0e9f92','#e5734a','#6366f1','#ec4899'][i % 4] + '">' + escape(trip.members[i][0]) + '</i>').join('') + (state.split.length > 4 ? '<i>+' + (state.split.length - 4) + '</i>' : '') + '</span><span><strong>' + escape(payersText) + ' 결제 · ' + (state.split.length === all.length ? '전원 ' : '') + state.split.length + '명 함께</strong>' + perHead + '</span>' + (all.length >= 5 ? '<b>' + (state.peopleExpanded ? '⌃' : '⌄') + '</b>' : '');
     }
     form.querySelectorAll('[data-choice]').forEach(button => {
@@ -613,18 +637,51 @@ function editExpense(trip, expense, day) {
     }
     update();
   });
-  form.querySelectorAll('[data-person]').forEach(input => input.onchange = () => {
+  form.querySelector('.people-list').onchange = event => {
+    const input = event.target;
+    if (!input.matches('[data-person]')) return;
     const values = [...form.querySelectorAll('[data-person="' + input.dataset.person + '"]:checked')].map(item => Number(item.value));
+    if (!values.length) { input.checked = true; return; }
     state[input.dataset.person === 'payer' ? 'payers' : 'split'] = values;
     update();
-  });
+  };
   form.querySelector('#all-split').onclick = () => {
     state.split = state.split.length === all.length ? [...state.payers] : [...all];
     form.querySelectorAll('[data-person="split"]').forEach(input => { input.checked = state.split.includes(Number(input.value)); });
     update();
   };
   if (all.length >= 5) form.querySelector('#people-summary').onclick = () => { state.peopleExpanded = !state.peopleExpanded; update(); };
-  form.querySelector('#add-expense-member').onclick = () => { dialog.close(); editTrip(trip); toast('동행자를 추가한 뒤 지출을 다시 입력해 주세요.'); };
+  form.querySelector('#add-expense-member').onclick = () => {
+    const button = form.querySelector('#add-expense-member');
+    button.insertAdjacentHTML('afterend', '<div class="expense-member-add"><input id="expense-member-name" maxlength="80" placeholder="동행자 이름" aria-label="동행자 이름"><button type="button" id="save-expense-member">추가</button><button type="button" class="ghost" id="cancel-expense-member">취소</button></div>');
+    button.hidden = true;
+    const editor = form.querySelector('.expense-member-add');
+    editor.querySelector('#cancel-expense-member').onclick = () => { editor.remove(); button.hidden = false; };
+    editor.querySelector('#expense-member-name').onkeydown = event => {
+      if (event.key === 'Enter') { event.preventDefault(); editor.querySelector('#save-expense-member').click(); }
+    };
+    editor.querySelector('#save-expense-member').onclick = async () => {
+      const name = editor.querySelector('#expense-member-name').value.trim();
+      if (!name || trip.members.includes(name)) { form.querySelector('.form-status').textContent = '동행자 이름을 확인해 주세요.'; return; }
+      const index = trip.members.length;
+      try {
+        await save(current => ({ ...current,
+          trips: current.trips.map(item => item.id === trip.id ? { ...item, members: [...item.members, name] } : item),
+          expenses: current.expenses.map(item => item.tripId === trip.id && item.shared && !(item.participants || []).length
+            ? { ...item, participants: trip.members.map((_, i) => i) } : item),
+        }));
+        trip = selectedTrip();
+        all.push(index);
+        state.split.push(index);
+        form.querySelector('.people-list').insertAdjacentHTML('beforeend', personRow(name, index));
+        editor.remove();
+        button.hidden = false;
+        form.querySelector('.form-status').textContent = '';
+        update();
+      } catch (error) { form.querySelector('.form-status').textContent = error.message; }
+    };
+    editor.querySelector('#expense-member-name').focus();
+  };
   const taxEstimate = () => {
     const amount = Number(state.amount);
     const taxRate = Number(form.querySelector('#tax-rate').value);

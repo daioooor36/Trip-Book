@@ -287,14 +287,20 @@ dialog[data-mode="expense"] { width: min(calc(100% - 24px), 680px); max-height: 
 .people-details { padding: 0 12px 8px; }
 .people-list { border-top: 1px solid var(--line); }
 .person-row { min-height: 55px; border-bottom: 1px solid var(--line); }
-.person-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .86rem; }
+.person-info { display: grid; flex: 1; min-width: 0; }
+.person-info strong, .person-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-info strong { font-size: .86rem; }
+.person-info small { font-size: .68rem; }
 .person-avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 32px; color: white; background: var(--person); border-radius: 50%; font-weight: 700; }
-.person-row label { display: flex; align-items: center; gap: 3px; font-size: .8rem; white-space: nowrap; }
+.person-row label { display: grid; place-items: center; width: 52px; flex: 0 0 52px; }
 .person-row input { appearance: none; display: grid; place-items: center; width: 29px; height: 29px; min-height: 29px; margin: 0; border: 1px solid #d7dddf; border-radius: 50%; background: #fff; cursor: pointer; }
 .person-row input:checked { border-color: var(--green); background: var(--green); }
 .person-row input::after { content: '✓'; color: #dde3e5; font-size: 18px; line-height: 1; }
 .person-row input:checked::after { color: #fff; }
 .people-hint { margin: 4px 0 0; color: var(--muted); font-size: .78rem; }
+.expense-member-add { display: flex; align-items: center; gap: 6px; padding: 8px 2px; }
+.expense-member-add input { flex: 1; min-width: 0; background: white; }
+.expense-member-add button { flex: none; min-height: 40px; padding: 6px 10px; }
 .expense-more summary { color: var(--green); cursor: pointer; min-height: 44px; padding: 8px 0; }
 .expense-more label { margin: 8px 0; }
 .expense-footer { flex: none; border-top: 1px solid var(--line); background: var(--bg); padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
