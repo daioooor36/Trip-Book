@@ -2,7 +2,7 @@
 
 ## 새 Firebase 프로젝트 연결
 
-1. Firebase Console에서 새 프로젝트를 만든다. Authentication의 이메일/비밀번호 제공업체를 활성화하고 Cloud Firestore 기본 데이터베이스를 프로덕션 모드로 만든다.
+1. Firebase Console에서 새 프로젝트를 만든다. Authentication의 이메일/비밀번호 제공업체와 Google 제공업체를 활성화하고 Cloud Firestore 기본 데이터베이스를 프로덕션 모드로 만든다.
 2. Android 앱 패키지 `io.github.daioooor36.tripbook`을 등록한 뒤 클라이언트 설정 파일 `google-services.json`을 `app/`에 둔다. 이 경로는 Git에서 제외한다. 계정 비밀번호와 서비스 계정 키를 앱에 넣지 않는다.
 3. Firebase에 웹 앱을 등록하고 프로젝트의 기본 Hosting 사이트를 연결한다. 공유 페이지는 이 사이트의 `/__/firebase/init.json`으로 프로젝트 설정을 읽는다. 프로젝트에 배포할 권한이 있는 Firebase CLI 세션에서 저장소 루트에 들어가 `firebase deploy --project PROJECT_ID --only firestore:rules,hosting`을 실행한다. 기존 프로젝트를 연결하는 경우 다른 애플리케이션의 규칙을 덮어쓰지 않도록 프로젝트와 기존 규칙을 먼저 확인한다.
 4. `./gradlew testDebugUnitTest assembleDebug`로 새 설정이 들어간 디버그 APK를 만든다. 설정 파일이 없는 빌드에서도 로컬 가계부를 사용할 수 있다.
@@ -22,4 +22,6 @@
 - 이후 웹 파일만 바뀌면 `firebase deploy --project PROJECT_ID --only hosting`으로 배포한다. 같은 Hosting 주소를 쓰는 앱은 다음 실행이나 페이지 새로고침부터 변경을 표시한다. 최초에는 온라인으로 웹 화면을 열어야 한다. 이후 오프라인에서도 여행과 지출을 편집할 수 있고, 저장된 내역은 브라우저 또는 WebView 기기 저장소에 남는다.
 - 드라이브에 보관한 트립북 또는 트리플 가계부 CSV는 기기로 내려받아 **CSV 가져오기**로 불러온다. Google 스프레드시트는 CSV로 먼저 다운로드한다. 여러 파일은 각각 새로운 여행으로 들어간다. 이 경로는 드라이브의 원본을 수정하지 않는다. Android 여행 사진, XLSX 파일 가져오기와 최신 환율 조회는 기존 Android 화면에서 계속 사용할 수 있다.
 - 웹의 **클라우드** 메뉴에서 이메일 인증을 마친 계정을 연결하면 변경을 온라인에서 동기화한다. 기존 Android 계정 백업이 있다면 빈 웹 가계부에서 같은 계정으로 불러올 수 있다. 양쪽 데이터가 다를 때는 클라우드 백업을 덮어쓰지 않고 기기의 변경을 유지한다. 드라이브 CSV는 가져오기 원본이며 앱의 동기화 서버는 Firestore다.
+- 웹 브라우저에서는 **Google 계정으로 계속**을 누르면 Firebase Google 팝업 로그인이 열린다. WebView 앱은 Android의 Google 계정 선택 화면을 통해 ID 토큰을 받아 웹의 Firebase Auth에 로그인한다. 이미 이메일·비밀번호 계정에 백업이 있다면 그 계정으로 먼저 로그인해 **Google 계정 연결**을 누른다. 같은 Firebase UID를 유지해야 기존 백업이 보인다.
+- WebView의 Google 로그인에는 Firebase 프로젝트 설정의 Android 앱에 **릴리스 서명 인증서 SHA-1**을 등록해야 한다. 현재 서명된 1.2.2 APK의 SHA-1은 `4B:46:22:F5:11:16:4F:94:E5:B0:96:D5:17:45:C0:85:2E:87:FF`이다. Firebase Console → 프로젝트 설정 → Android 앱 → SHA 인증서 지문에 등록하고 `google-services.json`을 다시 받아 `app/`의 로컬 파일과 GitHub Actions의 Firebase 설정 Secret을 갱신한 뒤 빌드한다. Google 제공업체 활성화만으로는 Android 계정 선택이 작동하지 않을 수 있다.
 - 여행의 **읽기 전용 공유**로 링크를 생성하거나 갱신한다. 웹과 Android가 같은 Firestore 권한 규칙을 사용한다. 웹 갱신과는 별개로 실제 데이터 공유에는 소유자의 발행 동작이 필요하다.

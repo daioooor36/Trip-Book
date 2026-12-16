@@ -23,6 +23,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,6 +35,18 @@ class WebLedgerActivity : ComponentActivity() {
     private lateinit var ledger: WebView
     private var fileResult: ValueCallback<Array<Uri>>? = null
     private var csvBody: String? = null
+
+    private val googleSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val token = runCatching {
+            GoogleSignIn.getSignedInAccountFromIntent(result.data)
+                .getResult(ApiException::class.java).idToken
+                ?: error("Google 계정 토큰을 받지 못했어요.")
+        }
+        val payload = JSONObject().apply {
+            token.onSuccess { put("token", it) }.onFailure { put("error", "Google 로그인을 완료하지 못했어요. 앱의 SHA 인증서 설정을 확인해 주세요.") }
+        }
+        if (::ledger.isInitialized) ledger.evaluateJavascript("window.TripBookGoogleSignInResult?.($payload)", null)
+    }
 
     private val chooseFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         fileResult?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
@@ -113,6 +128,23 @@ class WebLedgerActivity : ComponentActivity() {
             WebViewCompat.addWebMessageListener(ledger, "TripBookOpenNative", setOf("https://${home.host}")) {
                 _, message, _, isMainFrame, _ ->
                 if (isMainFrame && message.data == "open") runOnUiThread { finish() }
+            }
+            WebViewCompat.addWebMessageListener(ledger, "TripBookGoogleSignIn", setOf("https://${home.host}")) {
+                _, message, _, isMainFrame, _ ->
+                if (!isMainFrame || message.data != "start") return@addWebMessageListener
+                runOnUiThread {
+                    val resource = resources.getIdentifier("default_web_client_id", "string", packageName)
+                    val clientId = if (resource != 0) getString(resource) else ""
+                    if (clientId.isEmpty()) {
+                        ledger.evaluateJavascript(
+                            "window.TripBookGoogleSignInResult?.({error:'APK에 Firebase Google 로그인 설정이 없어요.'})", null,
+                        )
+                    } else {
+                        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                            .requestEmail().requestIdToken(clientId).build()
+                        googleSignIn.launch(GoogleSignIn.getClient(this, options).signInIntent)
+                    }
+                }
             }
         }
         // WebView의 padding은 웹 콘텐츠가 상태바 뒤에 그려지는 것을 막지 못한다.

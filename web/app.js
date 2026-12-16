@@ -30,6 +30,7 @@ let calcCode = "USD";
 let calcAmount = "";
 let calcRate = "";
 let calcToKrw = true;
+let googleLinking = false;
 
 function toast(message) {
   clearTimeout(timer);
@@ -798,7 +799,27 @@ async function accountDialog() {
       `, "로그인", async fields => {
         await authApi.signInWithEmailAndPassword(auth, fields.get("email"), fields.get("password"));
         await accountDialog();
-      }, '<button type="button" class="secondary" id="sign-up">계정 만들기</button><button type="button" class="ghost" id="reset-password">비밀번호 재설정</button>');
+      }, '<button type="button" class="secondary" id="google-sign-in">Google 계정으로 계속</button><button type="button" class="ghost" id="sign-up">계정 만들기</button><button type="button" class="ghost" id="reset-password">비밀번호 재설정</button>');
+      form.querySelector('#google-sign-in').onclick = async event => {
+        const button = event.currentTarget;
+        googleLinking = false;
+        button.disabled = true;
+        form.querySelector('.form-status').textContent = '';
+        try {
+          if (window.TripBookGoogleSignIn) {
+            window.TripBookGoogleSignIn.postMessage('start');
+            return;
+          }
+          if (window.TripBookOpenNative) {
+            form.querySelector('.form-status').textContent = 'Google 로그인은 1.2.3 이상 APK에서 사용할 수 있어요.';
+            return;
+          }
+          await authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider());
+          await accountDialog();
+        } catch (error) {
+          form.querySelector('.form-status').textContent = error.code === 'auth/popup-closed-by-user' ? 'Google 로그인을 취소했어요.' : 'Google 로그인에 실패했어요. Firebase 인증 설정을 확인해 주세요.';
+        } finally { button.disabled = false; }
+      };
       form.querySelector("#sign-up").onclick = async event => {
         const button = event.currentTarget;
         const fields = new FormData(form);
@@ -852,7 +873,27 @@ async function accountDialog() {
         await sync();
         dialog.close();
         toast("클라우드 동기화가 완료됐어요.");
-      }, '<button type="button" class="ghost" id="sign-out">로그아웃</button>');
+      }, '<button type="button" class="ghost" id="sign-out">로그아웃</button>' +
+        (user.providerData.some(provider => provider.providerId === 'google.com') ? '' : '<button type="button" class="secondary" id="link-google">Google 계정 연결</button>'));
+    const linkGoogle = form.querySelector('#link-google');
+    if (linkGoogle) linkGoogle.onclick = async () => {
+      googleLinking = true;
+      linkGoogle.disabled = true;
+      try {
+        if (window.TripBookGoogleSignIn) {
+          window.TripBookGoogleSignIn.postMessage('start');
+          return;
+        }
+        if (window.TripBookOpenNative) {
+          form.querySelector('.form-status').textContent = 'Google 계정 연결은 1.2.3 이상 APK에서 사용할 수 있어요.';
+          return;
+        }
+        await authApi.linkWithPopup(user, new authApi.GoogleAuthProvider());
+        await accountDialog();
+      } catch {
+        form.querySelector('.form-status').textContent = 'Google 계정을 연결하지 못했어요. 같은 Google 계정인지 확인해 주세요.';
+      } finally { linkGoogle.disabled = false; }
+    };
     form.querySelector("#sign-out").onclick = async () => {
       if (syncJob) { toast("동기화가 끝난 뒤 로그아웃해 주세요."); return; }
       await authApi.signOut(auth);
@@ -863,6 +904,24 @@ async function accountDialog() {
     if (dialog.open) show("클라우드", `<p>${escape(error.message)}</p>`, null);
   }
 }
+
+window.TripBookGoogleSignInResult = async result => {
+  if (!dialog.open) return;
+  if (!result?.token) {
+    form.querySelector('.form-status').textContent = result?.error || 'Google 로그인을 완료하지 못했어요.';
+    return;
+  }
+  try {
+    const connection = await cloud();
+    const credential = connection.authApi.GoogleAuthProvider.credential(result.token);
+    if (googleLinking && connection.auth.currentUser) await connection.authApi.linkWithCredential(connection.auth.currentUser, credential);
+    else await connection.authApi.signInWithCredential(connection.auth, credential);
+    googleLinking = false;
+    await accountDialog();
+  } catch {
+    form.querySelector('.form-status').textContent = 'Firebase 계정 연결에 실패했어요. 기존 계정이라면 먼저 이메일로 로그인해 Google 계정을 연결해 주세요.';
+  }
+};
 
 function shareTrip(trip) {
   show("읽기 전용 공유", "<p>링크를 받은 사람은 7일 동안 브라우저에서 공동 지출과 정산을 볼 수 있어요.</p>",
