@@ -30,7 +30,6 @@ let calcCode = "USD";
 let calcAmount = "";
 let calcRate = "";
 let calcToKrw = true;
-let googleLinking = false;
 
 function toast(message) {
   clearTimeout(timer);
@@ -68,7 +67,10 @@ function sync() {
   syncJob = (async () => {
     const connection = await cloud();
     const account = connection.auth.currentUser;
-    if (!account || !account.emailVerified || account.uid !== data.uid) throw new Error("연결된 계정으로 로그인해 주세요.");
+    if (!account || !account.emailVerified || account.uid !== data.uid ||
+        (await connection.authApi.getIdTokenResult(account)).signInProvider !== "google.com") {
+      throw new Error("연결된 Google 계정으로 로그인해 주세요.");
+    }
     await writes;
     if (data.dirty) {
       const snapshot = data;
@@ -322,10 +324,9 @@ function render() {
   if (!trip) {
     const grandTotal = total(data.expenses);
     app.innerHTML = '<header class="native-top"><span class="home-brand">트립북</span>' + menu(
-      action('account', '클라우드 백업') +
+      action('account', 'Google 계정') +
       (data.trips.length > 1 ? action('reorder', '여행 순서 조정') : '') +
-      action('import', 'CSV로 여행 가져오기') +
-      (window.TripBookOpenNative ? action('open-native', '기존 Android 화면 열기') : '')) + '</header>' +
+      action('import', 'CSV로 여행 가져오기')) + '</header>' +
       '<div class="home-title"><h1>내 여행</h1>' +
       (data.trips.length ? '<p>여행 ' + data.trips.length + '개 · 지출 ' + data.expenses.length + '건 · 총 ' + won(grandTotal) + '</p>' : '') + '</div>' +
       (data.trips.length ? '<div class="trips">' + data.trips.map((item, index) => {
@@ -349,8 +350,7 @@ function render() {
   app.innerHTML = '<header class="native-top trip-top">' + action('home', svgIcon('back'), 'class="icon-button" aria-label="여행 목록"') +
     '<h1>' + name + (activeTab === 'ledger' ? '' : ' · ' + tabs.find(t => t[0] === activeTab)[2]) + '</h1>' +
     action('edit-trip', svgIcon('tune'), 'class="icon-button" aria-label="여행 정보·동행자"') +
-    menu(action('share', '읽기 전용 초대 링크') + action('export', 'CSV로 내보내기') + action('import', 'CSV 가져오기') + action('account', '클라우드') +
-      (window.TripBookOpenNative ? action('open-native', '기존 Android 화면 열기') : '')) + '</header>' +
+    menu(action('share', '읽기 전용 초대 링크') + action('export', 'CSV로 내보내기') + action('import', 'CSV 가져오기') + action('account', 'Google 계정')) + '</header>' +
     '<div class="trip-layout"><nav class="trip-nav" aria-label="여행 메뉴">' +
     action('new-expense', svgIcon('add'), 'class="rail-add" aria-label="지출 추가"') +
     tabs.map(([key, icon, label]) => action('tab', '<span aria-hidden="true">' + svgIcon(icon) + '</span><span>' + label + '</span>', 'data-tab="' + key + '" class="' + (activeTab === key ? 'active' : '') + '" aria-current="' + (activeTab === key ? 'page' : 'false') + '"')).join('') +
@@ -787,57 +787,35 @@ function exportTrip(trip) {
 }
 
 async function accountDialog() {
-  show("클라우드", '<p class="muted">계정 상태를 확인하는 중…</p>', null);
+  show("Google 계정", '<p class="muted">계정 상태를 확인하는 중…</p>', null);
   try {
     const connection = await cloud();
     if (!dialog.open) return;
     const { auth, authApi } = connection;
+    if (auth.currentUser && (await authApi.getIdTokenResult(auth.currentUser)).signInProvider !== "google.com") {
+      await authApi.signOut(auth);
+    }
     if (!auth.currentUser) {
-      show("클라우드 로그인", `
-        <label>이메일<input name="email" type="email" required autocomplete="email"></label>
-        <label>비밀번호<input name="password" type="password" required autocomplete="current-password"></label>
-      `, "로그인", async fields => {
-        await authApi.signInWithEmailAndPassword(auth, fields.get("email"), fields.get("password"));
-        await accountDialog();
-      }, '<button type="button" class="secondary" id="google-sign-in">Google 계정으로 계속</button><button type="button" class="ghost" id="sign-up">계정 만들기</button><button type="button" class="ghost" id="reset-password">비밀번호 재설정</button>');
-      form.querySelector('#google-sign-in').onclick = async event => {
+      show("Google 로그인", '<p>Google 계정으로 로그인하면 가계부를 클라우드에 연결할 수 있어요.</p>', null, null,
+        '<button type="button" class="secondary" id="google-sign-in">Google 계정으로 계속</button>');
+      form.querySelector("#google-sign-in").onclick = async event => {
         const button = event.currentTarget;
-        googleLinking = false;
         button.disabled = true;
-        form.querySelector('.form-status').textContent = '';
+        form.querySelector(".form-status").textContent = "";
         try {
           if (window.TripBookGoogleSignIn) {
-            window.TripBookGoogleSignIn.postMessage('start');
+            window.TripBookGoogleSignIn.postMessage("start");
             return;
           }
           if (window.TripBookOpenNative) {
-            form.querySelector('.form-status').textContent = 'Google 로그인은 1.2.3 이상 APK에서 사용할 수 있어요.';
+            form.querySelector(".form-status").textContent = "Google 로그인은 1.2.3 이상 APK에서 사용할 수 있어요.";
             return;
           }
           await authApi.signInWithPopup(auth, new authApi.GoogleAuthProvider());
           await accountDialog();
         } catch (error) {
-          form.querySelector('.form-status').textContent = error.code === 'auth/popup-closed-by-user' ? 'Google 로그인을 취소했어요.' : 'Google 로그인에 실패했어요. Firebase 인증 설정을 확인해 주세요.';
+          form.querySelector(".form-status").textContent = error.code === "auth/popup-closed-by-user" ? "Google 로그인을 취소했어요." : "Google 로그인에 실패했어요. Firebase 인증 설정을 확인해 주세요.";
         } finally { button.disabled = false; }
-      };
-      form.querySelector("#sign-up").onclick = async event => {
-        const button = event.currentTarget;
-        const fields = new FormData(form);
-        button.disabled = true;
-        try {
-          const result = await authApi.createUserWithEmailAndPassword(auth, fields.get("email"), fields.get("password"));
-          await authApi.sendEmailVerification(result.user);
-          await accountDialog();
-        } catch {
-          if (auth.currentUser) await accountDialog();
-          else form.querySelector(".form-status").textContent = "이메일과 비밀번호를 확인해 주세요.";
-        } finally { button.disabled = false; }
-      };
-      form.querySelector("#reset-password").onclick = async () => {
-        try {
-          await authApi.sendPasswordResetEmail(auth, form.elements.email.value);
-          form.querySelector(".form-status").textContent = "이메일로 재설정 안내를 요청했어요.";
-        } catch { form.querySelector(".form-status").textContent = "이메일 주소를 확인해 주세요."; }
       };
       return;
     }
@@ -845,22 +823,19 @@ async function accountDialog() {
     await authApi.reload(user);
     if (!dialog.open) return;
     if (!user.emailVerified) {
-      show("이메일 확인", "<p>인증 메일의 링크를 여세요. 인증을 마치면 계정을 연결할 수 있어요.</p>",
-        "인증 다시 확인", () => accountDialog(), '<button type="button" class="secondary" id="verify">인증 메일 보내기</button>');
-      form.querySelector("#verify").onclick = async () => {
-        try { await authApi.sendEmailVerification(user); toast("인증 메일을 보냈어요."); }
-        catch { form.querySelector(".form-status").textContent = "인증 메일을 보내지 못했어요."; }
-      };
+      show("Google 계정", "<p>Google 계정의 이메일 확인 상태를 확인할 수 없어요. 다른 Google 계정으로 다시 로그인해 주세요.</p>",
+        "로그아웃", async () => { await authApi.signOut(auth); await accountDialog(); });
       return;
     }
     await authApi.getIdToken(user, true);
     if (data.uid && data.uid !== user.uid) {
-      show("클라우드", "<p>이 기기의 가계부에 연결된 계정으로 로그인해 주세요.</p>",
+      show("Google 계정", "<p>이 기기의 가계부에 연결된 계정으로 로그인해 주세요.</p>",
         "로그아웃", async () => { await authApi.signOut(auth); await accountDialog(); });
       return;
     }
     const linked = Boolean(data.uid);
-    show("클라우드", `<p>${escape(user.email)}\n${linked ? "" : "<br>연결하면 가계부가 이 계정에 저장되고 온라인에서 자동으로 동기화돼요."}</p>
+    show("Google 계정", `<p>${escape(user.email)}
+${linked ? "" : "<br>연결하면 가계부가 이 계정에 저장되고 온라인에서 자동으로 동기화돼요."}</p>
       ${cloudMessage ? `<p>${escape(cloudMessage)}</p>` : ""}`,
       linked ? "지금 동기화" : "이 계정에 연결", async () => {
         if (!linked) {
@@ -873,27 +848,7 @@ async function accountDialog() {
         await sync();
         dialog.close();
         toast("클라우드 동기화가 완료됐어요.");
-      }, '<button type="button" class="ghost" id="sign-out">로그아웃</button>' +
-        (user.providerData.some(provider => provider.providerId === 'google.com') ? '' : '<button type="button" class="secondary" id="link-google">Google 계정 연결</button>'));
-    const linkGoogle = form.querySelector('#link-google');
-    if (linkGoogle) linkGoogle.onclick = async () => {
-      googleLinking = true;
-      linkGoogle.disabled = true;
-      try {
-        if (window.TripBookGoogleSignIn) {
-          window.TripBookGoogleSignIn.postMessage('start');
-          return;
-        }
-        if (window.TripBookOpenNative) {
-          form.querySelector('.form-status').textContent = 'Google 계정 연결은 1.2.3 이상 APK에서 사용할 수 있어요.';
-          return;
-        }
-        await authApi.linkWithPopup(user, new authApi.GoogleAuthProvider());
-        await accountDialog();
-      } catch {
-        form.querySelector('.form-status').textContent = 'Google 계정을 연결하지 못했어요. 같은 Google 계정인지 확인해 주세요.';
-      } finally { linkGoogle.disabled = false; }
-    };
+      }, '<button type="button" class="ghost" id="sign-out">로그아웃</button>');
     form.querySelector("#sign-out").onclick = async () => {
       if (syncJob) { toast("동기화가 끝난 뒤 로그아웃해 주세요."); return; }
       await authApi.signOut(auth);
@@ -901,25 +856,23 @@ async function accountDialog() {
       toast("계정에서 로그아웃했어요. 이 기기의 가계부는 남아 있어요.");
     };
   } catch (error) {
-    if (dialog.open) show("클라우드", `<p>${escape(error.message)}</p>`, null);
+    if (dialog.open) show("Google 계정", `<p>${escape(error.message)}</p>`, null);
   }
 }
 
 window.TripBookGoogleSignInResult = async result => {
   if (!dialog.open) return;
   if (!result?.token) {
-    form.querySelector('.form-status').textContent = result?.error || 'Google 로그인을 완료하지 못했어요.';
+    form.querySelector(".form-status").textContent = result?.error || "Google 로그인을 완료하지 못했어요.";
     return;
   }
   try {
     const connection = await cloud();
     const credential = connection.authApi.GoogleAuthProvider.credential(result.token);
-    if (googleLinking && connection.auth.currentUser) await connection.authApi.linkWithCredential(connection.auth.currentUser, credential);
-    else await connection.authApi.signInWithCredential(connection.auth, credential);
-    googleLinking = false;
+    await connection.authApi.signInWithCredential(connection.auth, credential);
     await accountDialog();
   } catch {
-    form.querySelector('.form-status').textContent = 'Firebase 계정 연결에 실패했어요. 기존 계정이라면 먼저 이메일로 로그인해 Google 계정을 연결해 주세요.';
+    form.querySelector(".form-status").textContent = "Google 로그인에 실패했어요. Firebase 인증 설정을 확인해 주세요.";
   }
 };
 
@@ -928,7 +881,7 @@ function shareTrip(trip) {
     "링크 만들기·갱신", async () => {
       const connection = await cloud();
       const user = connection.auth.currentUser;
-      if (!data.uid || user?.uid !== data.uid || !user.emailVerified) throw new Error("클라우드에서 이메일을 확인하고 계정을 연결해 주세요.");
+      if (!data.uid || user?.uid !== data.uid || !user.emailVerified) throw new Error("Google 계정으로 로그인하고 가계부를 연결해 주세요.");
       const url = await updateShare(connection, user.uid, trip, expensesFor(trip));
       show("읽기 전용 공유", `<label>공유 링크<input value="${escape(url)}" readonly></label>`,
         "링크 복사", async () => { await navigator.clipboard.writeText(url); toast("링크를 복사했어요."); });
@@ -958,7 +911,6 @@ app.addEventListener("click", async event => {
     switch (action) {
       case "import": csv.click(); break;
       case "account": accountDialog(); break;
-      case "open-native": window.TripBookOpenNative?.postMessage("open"); break;
       case "new-trip": editTrip(null); break;
       case "home-edit": editTrip(data.trips.find(t => t.id === id)); break;
       case "home-delete": {

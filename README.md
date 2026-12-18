@@ -1,6 +1,6 @@
 # 트립북 (TripBook) · 여행 가계부
 
-서비스가 끝난 여행 앱 '트리플'의 **가계부 기능만** 다시 만든 안드로이드 앱입니다.
+서비스가 끝난 여행 앱 '트리플'의 **가계부 기능만** 다시 만든 웹앱과 Android 웹뷰 앱입니다.
 갤럭시 Z 폴드7의 접은 화면(커버)과 펼친 화면(메인)에서 각각 맞는 배치로 동작합니다.
 
 ## 트리플 가계부 기능 분석
@@ -23,7 +23,7 @@
 - **반품·환불**: 음수 금액으로 기록
 - **결제수단**: 현금 / 카드 / 교통카드(IC) / 기타
 - **여행별 CSV 가져오기·내보내기**
-- **트리플에서 내보낸 가계부 CSV·NOL 엑셀·구글 시트 가져오기**: 여러 파일을 한 번에 고르면 여행이 여러 개 생김. 파일 이름의 날짜(`251121_오사카 가계부`)로 여행 기간도 채움
+- **CSV 가져오기**: 여러 파일을 한 번에 고르면 여행이 여러 개 생김
 - **여행 대표 사진(썸네일)**
 - **전용 금액 키패드**가 있는 지출 입력 화면
 
@@ -51,7 +51,7 @@
 - 트리플 CSV 형식(`통화 당 원화`, `결제한 사람`, `나눠 낼 사람`, `나만보기 비용`, `장소`)도 그대로 읽습니다.
 - UTF-8과 엑셀 한글 CSV(CP949) 모두 읽습니다.
 
-여행 목록 오른쪽 위 메뉴 → **CSV·엑셀로 여행 가져오기**(여러 파일 가능), 여행 화면 메뉴 → **CSV·엑셀 가져오기(추가/바꾸기)·CSV로 내보내기**.
+여행 목록 오른쪽 위 메뉴 → **CSV로 여행 가져오기**(여러 파일 가능), 여행 화면 메뉴 → **CSV 가져오기·CSV로 내보내기**.
 
 ## 설치
 
@@ -60,7 +60,7 @@
 
 ## 빌드
 
-JDK 17, Android SDK 35 필요.
+JDK 17, Android SDK 35 필요. APK는 Firebase Hosting의 웹앱을 웹뷰로 엽니다. 앱 화면을 바꾸려면 `firebase deploy --project tripbook-6f583 --only hosting`으로 `web/`을 배포하세요.
 
 ```bash
 ./gradlew testDebugUnitTest assembleRelease
@@ -73,6 +73,6 @@ GitHub Actions에서 같은 키로 서명하려면 Secrets에 `TRIPBOOK_KEYSTORE
 
 ## 구성
 
-Kotlin · Jetpack Compose (Material 3) · Room · minSdk 26 / targetSdk 35
+웹: HTML/CSS/JavaScript, IndexedDB, Firebase Authentication(Google), Firestore. Android: Kotlin 웹뷰 셸과 Google 계정 선택 · minSdk 26 / targetSdk 35. 기존 Compose·Room 화면은 제거했습니다. 기존 기기에 남아 있는 Room 데이터는 앱 저장공간을 지우거나 앱을 제거해야 삭제됩니다.
 
 개발 인수인계 문서: [docs/HANDOFF.md](docs/HANDOFF.md)

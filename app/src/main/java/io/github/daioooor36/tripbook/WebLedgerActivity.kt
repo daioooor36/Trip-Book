@@ -125,10 +125,6 @@ class WebLedgerActivity : ComponentActivity() {
                 csvBody = content
                 saveCsv.launch(name)
             }
-            WebViewCompat.addWebMessageListener(ledger, "TripBookOpenNative", setOf("https://${home.host}")) {
-                _, message, _, isMainFrame, _ ->
-                if (isMainFrame && message.data == "open") runOnUiThread { finish() }
-            }
             WebViewCompat.addWebMessageListener(ledger, "TripBookGoogleSignIn", setOf("https://${home.host}")) {
                 _, message, _, isMainFrame, _ ->
                 if (!isMainFrame || message.data != "start") return@addWebMessageListener
